@@ -19,7 +19,7 @@ MAX_BODY = 32 * 1024
 
 # One legit key per provider (their own free tiers). Priority order:
 PROVIDERS = [
-    {"name":"gemini","env":"GEMINI_API_KEY","base":"https://generativelanguage.googleapis.com/v1beta/openai","model":os.getenv("GEMINI_MODEL","gemini-2.5-flash")},
+    {"name":"gemini","env":"GEMINI_API_KEY","base":"https://generativelanguage.googleapis.com/v1beta/openai","model":os.getenv("GEMINI_MODEL","gemini-3.5-flash-lite")},
     {"name":"groq","env":"GROQ_API_KEY","base":"https://api.groq.com/openai/v1","model":os.getenv("GROQ_MODEL","llama-3.3-70b-versatile")},
     {"name":"openrouter","env":"OPENROUTER_API_KEY","base":"https://openrouter.ai/api/v1","model":os.getenv("OPENROUTER_MODEL","meta-llama/llama-3.3-70b-instruct:free")},
     {"name":"cerebras","env":"CEREBRAS_API_KEY","base":"https://api.cerebras.ai/v1","model":os.getenv("CEREBRAS_MODEL","llama-3.3-70b")},

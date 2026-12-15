@@ -1,6 +1,0 @@
-.env
-__pycache__/
-projects/*
-!projects/.gitkeep
-settings.json
-settings.tmp
