@@ -29,3 +29,7 @@
 
 নোট: PWA ইনস্টল কাজ করে শুধু HTTPS হোস্টিংয়ে (Render-এ লাইভ হলে HTTPS পাওয়া যাবে); localhost-এ টেস্ট চলবে।
 Play Store-এ দেওয়ার মতো আসল APK লাগলে হোস্টিং + HTTPS-এর পর Bubblewrap/TWA wrapper দিয়ে বানাতে হবে — সেটা পরের ধাপ।
+
+## Owner lock + সময় বদলানো
+- Render Environment-এ `OWNER_TOKEN` বসালে dashboard থেকে কাজ চালানো/সময় বদলাতে token লাগবে; লিংক জানা সাধারণ user শুধু দেখতে পারবে।
+- অটো রানের সময় dashboard থেকেই বদলানো যায় (settings.json-এ সেভ হয়)। Render free-তে restart/redeploy হলে সেটা মুছে যেতে পারে — স্থায়ী করতে Render Environment-এ `SCHEDULE_TIME=09:00` (HH:MM, বাংলাদেশ সময়) বসাও।

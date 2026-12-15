@@ -4,6 +4,7 @@ services:
     env: python
     buildCommand: "true"
     startCommand: python3 app.py
+    healthCheckPath: /health
     envVars:
       - key: GEMINI_API_KEY
         sync: false
@@ -15,3 +16,9 @@ services:
         sync: false
       - key: MISTRAL_API_KEY
         sync: false
+      - key: OWNER_TOKEN
+        sync: false
+      - key: SCHEDULE_TIME
+        value: "09:00"
+      - key: SCHEDULE_ENABLED
+        value: "1"

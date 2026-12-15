@@ -1,27 +1,118 @@
 <!DOCTYPE html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Tahsan Master Agent</title><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0f1220"><link rel="icon" href="/icons/icon-192.png"><link rel="apple-touch-icon" href="/icons/icon-192.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><style>body{font-family:sans-serif;background:#0f1220;color:#eee;max-width:800px;margin:auto;padding:16px}
-.card{background:#1a1f38;border-radius:12px;padding:16px;margin:12px 0}button{background:#ffb300;border:0;padding:10px 18px;border-radius:8px;font-weight:bold}
-textarea{width:100%;height:80px;border-radius:8px}pre{white-space:pre-wrap}.ok{color:#4ade80}.no{color:#f87171}</style></head>
-<body><h2>🤖 Tahsan Master Agent</h2><button id="installBtn" style="display:none">📱 ফোনে অ্যাপ ইনস্টল করো</button>
+<title>Tahsan Master Agent</title><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0f1220"><link rel="icon" href="/icons/icon-192.png"><link rel="apple-touch-icon" href="/icons/icon-192.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><style>
+body{font-family:sans-serif;background:#0f1220;color:#eee;max-width:800px;margin:auto;padding:16px;line-height:1.55}
+.card{background:#1a1f38;border-radius:12px;padding:16px;margin:12px 0}
+button{background:#ffb300;border:0;padding:10px 18px;border-radius:8px;font-weight:bold;cursor:pointer}
+textarea,input{width:100%;border-radius:8px;padding:9px;box-sizing:border-box;margin:6px 0}
+textarea{height:80px}pre{white-space:pre-wrap;word-break:break-word}
+.ok{color:#4ade80}.no{color:#f87171}.warn{color:#fbbf24}small{color:#aab}li{margin:4px 0}
+</style></head>
+<body><h2>🤖 Tahsan Master Agent</h2>
+<button id="installBtn" style="display:none">📱 ফোনে অ্যাপ ইনস্টল করো</button>
+
+<div class="card"><h3>📖 গাইড — কে কী করতে পারবে</h3>
+<p><b>👑 Owner (Tahsan):</b> পুরো নিয়ন্ত্রণ তোমার হাতে — মাস্টারকে কাজ দেওয়া, সময় (schedule) বদলানো, কাকে permission দেবে সেটা ঠিক করা, আর <b>Final OK</b> দেওয়া। Final OK ছাড়া কিছুই পোস্ট হবে না।</p>
+<p><b>👤 সাধারণ user:</b> লিংক দিয়ে ঢুকে পেজটা দেখতে পারবে। কিন্তু কাজ চালানো / সেটিংস বদলানো যাবে শুধু <b>owner permission দিলে</b> — মানে owner token থাকলেই। Token ছাড়া কেউ তোমার API লিমিট খরচ করতে পারবে না (নিচে owner lock চালু থাকলে)।</p>
+<p id="lockNote"></p>
+<h4>📱 Android ফোনে অ্যাপ ইনস্টল</h4>
+<ol>
+<li>Chrome ব্রাউজারে এই লিংকটা খোলো।</li>
+<li>উপরে ডানদিকে <b>⋮</b> (তিন ডট) মেনু চাপো।</li>
+<li><b>Install app</b> অথবা <b>Add to Home screen</b> চাপো। (পেজে "📱 ফোনে অ্যাপ ইনস্টল করো" বাটন এলে সেটা চাপলেও হবে।)</li>
+<li>হোম স্ক্রিনে আইকন আসবে — আসল অ্যাপের মতো পুরো স্ক্রিনে খুলবে।</li>
+</ol>
+<h4>🔑 API Key স্ট্যাটাস মানে কী?</h4>
+<ul>
+<li><span class="ok">✅ key আছে</span> = ওই AI চালু আছে, কাজে ব্যবহার হবে।</li>
+<li><span class="no">❌ key নেই</span> = ওই AI এখনো বসানো হয়নি, ওটা ছাড়াই বাকিগুলো চলবে।</li>
+<li>অন্তত <b>একটা</b> key থাকলেই কাজ শুরু হবে। একটার ফ্রি লিমিট শেষ হলে সিস্টেম নিজে থেকেই পরেরটায় চলে যাবে — মাঝপথে error দেখাবে না।</li>
+<li>সবগুলো ❌ থাকলে কাজ শুরু হবে না; Muse app থেকে / hosting settings-এ key বসাতে হবে।</li>
+</ul>
+<h4>⏰ Schedule (অটো রান)</h4>
+<p>প্রতিদিন <b>সকাল ৯টায়</b> (বাংলাদেশ সময়) নিজে থেকে আজকের ভিডিও প্যাকেজ তৈরি শুরু হয়। সময় বদলাতে নিচের "সময় বদলাও" ঘরে নতুন সময় দিয়ে সেভ করো, অথবা Muse app-এ বলে দিলেই বদলে দেওয়া হবে। <small>নোট: Render free-তে restart/redeploy হলে এখান থেকে সেভ করা সময় মুছে যেতে পারে — স্থায়ী করতে hosting settings-এ SCHEDULE_TIME বসাতে হয় (Muse করে দেবে)।</small></p>
+<h4>🎬 Project + Final OK ফ্লো</h4>
+<ol>
+<li>মাস্টার টপিক বেছে নেয় (বিতর্ক করে যাচাই) → স্ক্রিপ্ট লেখে (আরেক AI সমালোচনা করে ঠিক করে) → টাইটেল/থাম্বনেইল/ডেসক্রিপশন বানায়।</li>
+<li>সবকিছু একটা <b>project</b>-এ জমা হয় (নিচের প্রজেক্ট লিস্টে দেখা যাবে)।</li>
+<li>তুমি দেখে <b>Final OK</b> দিলে তবেই পরের ধাপ (voice/video/পোস্ট)। OK না দিলে কিছুই পোস্ট হবে না।</li>
+</ol></div>
+
 <div class="card"><h3>API Key স্ট্যাটাস</h3><div id="keys">লোড হচ্ছে…</div><p id="stage"></p></div>
-<div class="card"><h3>মাস্টারকে বলো</h3><textarea id="ins" placeholder="যেমন: আজকের ট্রেন্ডিং AI টপিকে ভিডিও প্যাকেজ বানাও"></textarea>
-<br><button onclick="run()">শুরু করো</button><pre id="out"></pre></div>
-<div class="card"><h3>প্রজেক্ট</h3><div id="projects"></div></div>
+
+<div class="card"><h3>মাস্টারকে বলো</h3>
+<label><small>Owner token (owner lock চালু থাকলে লাগবে; এই ফোনেই সেভ থাকবে)</small>
+<input id="token" type="password" placeholder="owner token (যদি থাকে)" autocomplete="off"></label>
+<textarea id="ins" placeholder="যেমন: আজকের ট্রেন্ডিং AI টপিকে ভিডিও প্যাকেজ বানাও"></textarea>
+<br><button id="runBtn" onclick="run()">শুরু করো</button><pre id="out"></pre></div>
+
+<div class="card"><h3>⏰ সময় বদলাও</h3>
+<label><small>প্রতিদিন অটো রানের সময় (বাংলাদেশ সময়)</small>
+<input id="schedTime" type="time" value="09:00"></label>
+<label><input id="schedOn" type="checkbox" checked style="width:auto"> অটো রান চালু</label>
+<br><button onclick="saveSchedule()">সেভ করো</button><pre id="schedOut"></pre></div>
+
+<div class="card"><h3>প্রজেক্ট</h3><div id="projects">লোড হচ্ছে…</div></div>
+
 <script>
-async function load(){const s=await(await fetch('/status')).json();
-document.getElementById('keys').innerHTML=s.providers.map(p=>`${p.name}: <b class="${p.key_set?'ok':'no'}">${p.key_set?'✅ key আছে':'❌ key নেই'}</b>`).join('<br>');
-document.getElementById('stage').textContent='ধাপ: '+s.stage+' | পরের অটো রান: '+s.next_daily_run;
-document.getElementById('projects').innerHTML=s.projects.join('<br>')||'এখনো নেই';}
-async function run(){const out=document.getElementById('out');out.textContent='কাজ চলছে…';
-const r=await(await fetch('/master',{method:'POST',headers:{'Content-Type':'application/json'},
-body:JSON.stringify({instruction:document.getElementById('ins').value})})).json();
-out.textContent=JSON.stringify(r,null,2);load();}
+const $=id=>document.getElementById(id);
+$('token').value=localStorage.getItem('ownerToken')||'';
+$('token').addEventListener('change',()=>localStorage.setItem('ownerToken',$('token').value.trim()));
+function authHeaders(){const t=$('token').value.trim();return t?{'X-Owner-Token':t}:{};}
+async function load(){
+ try{
+  const r=await fetch('/status'); if(!r.ok) throw new Error(r.status);
+  const s=await r.json();
+  $('keys').textContent='';
+  s.providers.forEach(p=>{const d=document.createElement('div');
+   d.textContent=p.name+': '+(p.key_set?'✅ key আছে':'❌ key নেই');
+   d.className=p.key_set?'ok':'no'; $('keys').appendChild(d);});
+  if(!s.any_key){const d=document.createElement('div');d.className='warn';
+   d.textContent='⚠️ এখনো কোনো key বসানো নেই — key বসালেই কাজ শুরু হবে।';$('keys').appendChild(d);}
+  $('lockNote').innerHTML=s.owner_lock
+   ? '<span class="ok">🔒 Owner lock চালু আছে</span> — token ছাড়া কেউ কাজ চালাতে পারবে না।'
+   : '<span class="warn">⚠️ Owner lock এখনো চালু নেই</span> — লিংক জানলেই যে কেউ কাজ চালাতে পারবে। Muse-কে বললে hosting settings-এ OWNER_TOKEN বসিয়ে lock চালু করে দেবে।';
+  $('stage').textContent='ধাপ: '+s.stage+' | পরের অটো রান: '+(s.next_daily_run||'বন্ধ আছে');
+  if(s.schedule){$('schedTime').value=s.schedule.schedule_time;$('schedOn').checked=!!s.schedule.schedule_enabled;}
+  $('projects').textContent='';
+  if(s.projects.length){s.projects.forEach(n=>{const d=document.createElement('div');d.textContent='📁 '+n;$('projects').appendChild(d);});}
+  else $('projects').textContent='এখনো কোনো প্রজেক্ট নেই।';
+ }catch(e){$('keys').textContent='স্ট্যাটাস লোড হয়নি — ইন্টারনেট/সার্ভার চেক করে পেজটা আবার খোলো।';}
+}
+async function run(){
+ const out=$('out'), ins=$('ins').value.trim();
+ if(!ins){out.textContent='আগে লিখো মাস্টারকে কী করতে হবে।';return;}
+ $('runBtn').disabled=true; out.textContent='কাজ চলছে… (কয়েক মিনিট লাগতে পারে, পেজ বন্ধ কোরো না)';
+ try{
+  const r=await fetch('/master',{method:'POST',headers:{'Content-Type':'application/json',...authHeaders()},
+   body:JSON.stringify({instruction:ins})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){out.textContent='⚠️ '+(d.error||'সমস্যা হয়েছে, আবার চেষ্টা করো।');}
+  else if(d.message){out.textContent=d.message;}
+  else{
+   let txt='✅ প্রজেক্ট তৈরি: '+(d.project||'')+'\n'+(d.note||'')+'\n';
+   (d.stages||[]).forEach(st=>{txt+='\n--- '+st.stage+' ('+(st.draft_by||'')+(st.critique_by?' → যাচাই: '+st.critique_by:'')+') ---\n'+(st.output||JSON.stringify(st.errors||st.status));});
+   out.textContent=txt;
+  }
+ }catch(e){out.textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — ইন্টারনেট চেক করে আবার চেষ্টা করো।';}
+ $('runBtn').disabled=false; load();
+}
+async function saveSchedule(){
+ const out=$('schedOut'); out.textContent='সেভ হচ্ছে…';
+ try{
+  const r=await fetch('/settings',{method:'POST',headers:{'Content-Type':'application/json',...authHeaders()},
+   body:JSON.stringify({schedule_time:$('schedTime').value,schedule_enabled:$('schedOn').checked})});
+  const d=await r.json().catch(()=>({}));
+  out.textContent=r.ok?('✅ সেভ হয়েছে। পরের অটো রান: '+(d.next_daily_run||'বন্ধ আছে')+'\n'+(d.note||''))
+                      :('⚠️ '+(d.error||'সেভ হয়নি, আবার চেষ্টা করো।'));
+ }catch(e){out.textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — আবার চেষ্টা করো।';}
+ load();
+}
 load();
-if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js');}
+if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}
 let deferredPrompt=null;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;
-document.getElementById('installBtn').style.display='inline-block';});
-document.getElementById('installBtn').onclick=async()=>{if(!deferredPrompt)return;
-deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;
-document.getElementById('installBtn').style.display='none';};
+ $('installBtn').style.display='inline-block';});
+$('installBtn').onclick=async()=>{if(!deferredPrompt)return;
+ deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;
+ $('installBtn').style.display='none';};
 </script></body></html>
