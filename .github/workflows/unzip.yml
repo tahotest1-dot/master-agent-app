@@ -1,0 +1,39 @@
+name: unzip-app
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract app zip to repo root
+        run: |
+          python3 - <<'PY'
+          import zipfile, os, shutil, pathlib
+          z='master-agent-app.zip'
+          tmp=pathlib.Path('/tmp/app')
+          tmp.mkdir(parents=True, exist_ok=True)
+          with zipfile.ZipFile(z) as f:
+              f.extractall(tmp)
+          entries=[p for p in tmp.iterdir() if p.name!='__MACOSX']
+          src=entries[0] if len(entries)==1 and entries[0].is_dir() and (entries[0]/'app.py').exists() else tmp
+          for p in src.iterdir():
+              if p.name=='__MACOSX':
+                  continue
+              dest=pathlib.Path(p.name)
+              if dest.exists():
+                  shutil.rmtree(dest) if dest.is_dir() else dest.unlink()
+              shutil.move(str(p), str(dest))
+          os.remove(z)
+          wf=pathlib.Path('.github/workflows/unzip.yml')
+          if wf.exists():
+              wf.unlink()
+          PY
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Unzip master-agent-app files to repo root"
+          git push
