@@ -1,0 +1,27 @@
+<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tahsan Master Agent</title><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0f1220"><link rel="icon" href="/icons/icon-192.png"><link rel="apple-touch-icon" href="/icons/icon-192.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><style>body{font-family:sans-serif;background:#0f1220;color:#eee;max-width:800px;margin:auto;padding:16px}
+.card{background:#1a1f38;border-radius:12px;padding:16px;margin:12px 0}button{background:#ffb300;border:0;padding:10px 18px;border-radius:8px;font-weight:bold}
+textarea{width:100%;height:80px;border-radius:8px}pre{white-space:pre-wrap}.ok{color:#4ade80}.no{color:#f87171}</style></head>
+<body><h2>🤖 Tahsan Master Agent</h2><button id="installBtn" style="display:none">📱 ফোনে অ্যাপ ইনস্টল করো</button>
+<div class="card"><h3>API Key স্ট্যাটাস</h3><div id="keys">লোড হচ্ছে…</div><p id="stage"></p></div>
+<div class="card"><h3>মাস্টারকে বলো</h3><textarea id="ins" placeholder="যেমন: আজকের ট্রেন্ডিং AI টপিকে ভিডিও প্যাকেজ বানাও"></textarea>
+<br><button onclick="run()">শুরু করো</button><pre id="out"></pre></div>
+<div class="card"><h3>প্রজেক্ট</h3><div id="projects"></div></div>
+<script>
+async function load(){const s=await(await fetch('/status')).json();
+document.getElementById('keys').innerHTML=s.providers.map(p=>`${p.name}: <b class="${p.key_set?'ok':'no'}">${p.key_set?'✅ key আছে':'❌ key নেই'}</b>`).join('<br>');
+document.getElementById('stage').textContent='ধাপ: '+s.stage+' | পরের অটো রান: '+s.next_daily_run;
+document.getElementById('projects').innerHTML=s.projects.join('<br>')||'এখনো নেই';}
+async function run(){const out=document.getElementById('out');out.textContent='কাজ চলছে…';
+const r=await(await fetch('/master',{method:'POST',headers:{'Content-Type':'application/json'},
+body:JSON.stringify({instruction:document.getElementById('ins').value})})).json();
+out.textContent=JSON.stringify(r,null,2);load();}
+load();
+if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js');}
+let deferredPrompt=null;
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;
+document.getElementById('installBtn').style.display='inline-block';});
+document.getElementById('installBtn').onclick=async()=>{if(!deferredPrompt)return;
+deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;
+document.getElementById('installBtn').style.display='none';};
+</script></body></html>
