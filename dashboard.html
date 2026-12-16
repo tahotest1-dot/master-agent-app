@@ -6,6 +6,9 @@ button{background:#ffb300;border:0;padding:10px 18px;border-radius:8px;font-weig
 textarea,input{width:100%;border-radius:8px;padding:9px;box-sizing:border-box;margin:6px 0}
 textarea{height:80px}pre{white-space:pre-wrap;word-break:break-word}
 .ok{color:#4ade80}.no{color:#f87171}.warn{color:#fbbf24}small{color:#aab}li{margin:4px 0}
+.proj{display:block;width:100%;text-align:left;background:#232a4d;color:#eee;margin:6px 0;padding:12px}
+.reject{background:#f87171;color:#1a0505}.decisionBtns button{margin:6px 8px 6px 0}
+.stageBox{background:#12172e;border-radius:8px;padding:12px;margin:10px 0}
 </style></head>
 <body><h2>🤖 Tahsan Master Agent</h2>
 <button id="installBtn" style="display:none">📱 ফোনে অ্যাপ ইনস্টল করো</button>
@@ -51,7 +54,7 @@ textarea{height:80px}pre{white-space:pre-wrap;word-break:break-word}
 <label><input id="schedOn" type="checkbox" checked style="width:auto"> অটো রান চালু</label>
 <br><button onclick="saveSchedule()">সেভ করো</button><pre id="schedOut"></pre></div>
 
-<div class="card"><h3>প্রজেক্ট</h3><div id="projects">লোড হচ্ছে…</div></div>
+<div class="card"><h3>প্রজেক্ট</h3><p><small>প্রজেক্টে চাপ দিলে টপিক, স্ক্রিপ্ট আর টাইটেল খুলবে। দেখে Final OK বা Reject দাও।</small></p><div id="projects">লোড হচ্ছে…</div><div id="projectDetail"></div></div>
 
 <script>
 const $=id=>document.getElementById(id);
@@ -74,9 +77,48 @@ async function load(){
   $('stage').textContent='ধাপ: '+s.stage+' | পরের অটো রান: '+(s.next_daily_run||'বন্ধ আছে');
   if(s.schedule){$('schedTime').value=s.schedule.schedule_time;$('schedOn').checked=!!s.schedule.schedule_enabled;}
   $('projects').textContent='';
-  if(s.projects.length){s.projects.forEach(n=>{const d=document.createElement('div');d.textContent='📁 '+n;$('projects').appendChild(d);});}
+  if(s.projects.length){s.projects.forEach(n=>{const b=document.createElement('button');b.className='proj';b.textContent='📁 '+n+'  ›  খুলতে চাপ দাও';b.onclick=()=>openProject(n);$('projects').appendChild(b);});}
   else $('projects').textContent='এখনো কোনো প্রজেক্ট নেই।';
  }catch(e){$('keys').textContent='স্ট্যাটাস লোড হয়নি — ইন্টারনেট/সার্ভার চেক করে পেজটা আবার খোলো।';}
+}
+let currentProject=null;
+async function openProject(name){
+ currentProject=name;
+ const box=$('projectDetail'); box.textContent='প্রজেক্ট খুলছে…';
+ try{
+  const r=await fetch('/projects/'+encodeURIComponent(name));
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){box.textContent='⚠️ '+(d.error||'প্রজেক্ট খোলা যায়নি, আবার চেষ্টা করো।');return;}
+  box.textContent='';
+  const h=document.createElement('h4');h.textContent='📁 '+d.project;box.appendChild(h);
+  const st=document.createElement('p');
+  st.textContent=d.status==='approved'?'✅ Final OK দেওয়া হয়েছে':d.status==='rejected'?'❌ Reject করা হয়েছে':'⏳ তোমার Final OK-এর অপেক্ষায়';
+  st.className=d.status==='approved'?'ok':d.status==='rejected'?'no':'warn';box.appendChild(st);
+  if(!d.stages.length){const p=document.createElement('p');p.textContent='এই প্রজেক্টে এখনো লেখা নেই।';box.appendChild(p);}
+  d.stages.forEach(s=>{const div=document.createElement('div');div.className='stageBox';
+   const t=document.createElement('h4');t.textContent=s.title;div.appendChild(t);
+   const pre=document.createElement('pre');pre.textContent=s.output;div.appendChild(pre);box.appendChild(div);});
+  const btns=document.createElement('div');btns.className='decisionBtns';
+  const ok=document.createElement('button');ok.textContent='✅ Final OK';ok.onclick=()=>decide('approved');
+  const no=document.createElement('button');no.className='reject';no.textContent='❌ Reject';no.onclick=()=>decide('rejected');
+  btns.appendChild(ok);btns.appendChild(no);box.appendChild(btns);
+  const msg=document.createElement('pre');msg.id='decisionMsg';box.appendChild(msg);
+  box.scrollIntoView({behavior:'smooth'});
+ }catch(e){box.textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — আবার চেষ্টা করো।';}
+}
+async function decide(decision){
+ if(!currentProject)return;
+ const msg=$('decisionMsg'); if(msg)msg.textContent='সেভ হচ্ছে…';
+ try{
+  const r=await fetch('/projects/'+encodeURIComponent(currentProject)+'/decision',
+   {method:'POST',headers:{'Content-Type':'application/json',...authHeaders()},
+    body:JSON.stringify({decision})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){if(msg)msg.textContent='⚠️ '+(d.error||'সেভ হয়নি। উপরে সঠিক owner token বসিয়ে আবার চেষ্টা করো।');return;}
+  await openProject(currentProject);
+  const m2=$('decisionMsg'); if(m2)m2.textContent=d.note||'✅ সেভ হয়েছে।';
+  load();
+ }catch(e){if(msg)msg.textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — আবার চেষ্টা করো।';}
 }
 async function run(){
  const out=$('out'), ins=$('ins').value.trim();
@@ -94,7 +136,8 @@ async function run(){
    out.textContent=txt;
   }
  }catch(e){out.textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — ইন্টারনেট চেক করে আবার চেষ্টা করো।';}
- $('runBtn').disabled=false; load();
+ $('runBtn').disabled=false; await load();
+ const m=out.textContent.match(/প্রজেক্ট তৈরি: (\S+)/); if(m)openProject(m[1]);
 }
 async function saveSchedule(){
  const out=$('schedOut'); out.textContent='সেভ হচ্ছে…';

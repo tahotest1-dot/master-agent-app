@@ -170,6 +170,35 @@ CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
        "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
        "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
 
+PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$")
+STAGE_TITLES = {"topic_debate":"🎯 টপিক","script_debate":"📝 স্ক্রিপ্ট","packaging":"📦 টাইটেল / থাম্বনেইল / ডেসক্রিপশন"}
+
+def project_folder(name):
+    if not PROJECT_RE.match(name or ""): return None
+    folder = (PROJECTS / name).resolve()
+    if folder.parent != PROJECTS.resolve() or not folder.is_dir(): return None
+    return folder
+
+def project_detail(name):
+    folder = project_folder(name)
+    if folder is None: return None
+    stages = []
+    script_dir = folder / "script"
+    if script_dir.is_dir():
+        order = {name:i for i,(name,_) in enumerate(STAGES)}
+        for f in sorted(script_dir.glob("*.md"), key=lambda f:(order.get(f.stem,99),f.stem)):
+            try: text = f.read_text(encoding="utf-8", errors="replace")[:200000]
+            except OSError: continue
+            stages.append({"stage":f.stem,"title":STAGE_TITLES.get(f.stem,f.stem),"output":text})
+    decision = None
+    try:
+        d = json.loads((folder/"decision.json").read_text(encoding="utf-8"))
+        if isinstance(d, dict) and d.get("decision") in ("approved","rejected"): decision = d
+    except Exception:
+        pass
+    return {"project":folder.name,"stages":stages,"decision":decision,
+            "status":decision["decision"] if decision else "awaiting_final_ok"}
+
 def owner_ok(headers):
     token = os.getenv("OWNER_TOKEN","").strip()
     if not token: return True  # lock not configured yet (dashboard warns)
@@ -236,6 +265,10 @@ class H(BaseHTTPRequestHandler):
             elif path == "/settings":
                 s = load_settings()
                 self.send_json({"schedule":s,"next_daily_run":next_run(s)}, head=head)
+            elif path.startswith("/projects/"):
+                detail = project_detail(path[len("/projects/"):])
+                if detail is None: return self.not_found(head)
+                self.send_json(detail, head=head)
             else:
                 self.not_found(head)
         except FileNotFoundError:
@@ -258,7 +291,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = unquote(urlparse(self.path).path)
-        if path not in ("/master","/settings"):
+        decision_match = re.fullmatch(r"/projects/([^/]+)/decision", path)
+        if path not in ("/master","/settings") and not decision_match:
             return self.not_found()
         if not owner_ok(self.headers):
             return self.send_json({"error":"Owner permission লাগবে। সঠিক owner token দাও।"}, 403)
@@ -271,6 +305,23 @@ class H(BaseHTTPRequestHandler):
                 if not isinstance(instruction, str) or not instruction.strip():
                     return self.send_json({"error":"কী করতে হবে সেটা লিখে দাও (instruction দাও)"}, 400)
                 self.send_json(run_master(instruction.strip()[:4000]))
+            elif decision_match:
+                folder = project_folder(decision_match.group(1))
+                if folder is None: return self.not_found()
+                decision = payload.get("decision")
+                if decision not in ("approved","rejected"):
+                    return self.send_json({"error":"Final OK অথবা Reject বেছে নাও"}, 400)
+                record = {"decision":decision,"at":datetime.now(TZ).isoformat()}
+                try:
+                    (folder/"decision.json").write_text(
+                        json.dumps(record, ensure_ascii=False), encoding="utf-8")
+                except OSError:
+                    return self.send_json({"error":"সিদ্ধান্ত সেভ করা যায়নি, আবার চেষ্টা করো"}, 500)
+                state["last_stage"] = "approved" if decision == "approved" else "rejected"
+                self.send_json({"ok":True,"project":folder.name,**record,
+                    "note":("✅ Final OK সেভ হয়েছে। পরের ধাপের জন্য তৈরি — তবে এখনো কোথাও পোস্ট হয়নি।"
+                            if decision == "approved" else
+                            "❌ Reject সেভ হয়েছে। এটা পোস্ট হবে না।")})
             else:  # /settings
                 s = load_settings()
                 if "schedule_time" in payload:
