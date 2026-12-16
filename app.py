@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, unquote
 from zoneinfo import ZoneInfo
+import video_render
 
 BASE = Path(__file__).parent
 ICONS = (BASE / "icons").resolve()
@@ -197,6 +198,7 @@ def project_detail(name):
     except Exception:
         pass
     return {"project":folder.name,"stages":stages,"decision":decision,
+            "video":video_render.get_status(folder),
             "status":decision["decision"] if decision else "awaiting_final_ok"}
 
 def owner_ok(headers):
@@ -265,6 +267,15 @@ class H(BaseHTTPRequestHandler):
             elif path == "/settings":
                 s = load_settings()
                 self.send_json({"schedule":s,"next_daily_run":next_run(s)}, head=head)
+            elif re.fullmatch(r"/projects/([^/]+)/video/status", path):
+                folder = project_folder(path.split("/")[2])
+                if folder is None: return self.not_found(head)
+                self.send_json(video_render.get_status(folder), head=head)
+            elif re.fullmatch(r"/projects/([^/]+)/video\.mp4", path):
+                folder = project_folder(path.split("/")[2])
+                f = folder / "video" / "video.mp4" if folder else None
+                if f is None or not f.is_file(): return self.not_found(head)
+                self.send_video(f, head)
             elif path.startswith("/projects/"):
                 detail = project_detail(path[len("/projects/"):])
                 if detail is None: return self.not_found(head)
@@ -275,6 +286,32 @@ class H(BaseHTTPRequestHandler):
             self.not_found(head)
         except Exception:
             self.send_json({"error":"সার্ভারে সমস্যা হয়েছে, একটু পরে আবার চেষ্টা করো"}, 500, head=head)
+
+    def send_video(self, f, head=False):
+        size = f.stat().st_size
+        start, end, code = 0, size - 1, 200
+        m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range",""))
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1): start = int(m.group(1))
+            if m.group(2): end = min(int(m.group(2)), size - 1)
+            if start > end or start >= size:
+                return self.send_json({"error":"range ঠিক নেই"}, 416, head=head)
+            code = 206
+        length = end - start + 1
+        extra = {"Accept-Ranges":"bytes",
+                 "Content-Disposition":f'inline; filename="{f.parent.parent.name}.mp4"'}
+        if code == 206: extra["Content-Range"] = f"bytes {start}-{end}/{size}"
+        try:
+            self._headers(code, "video/mp4", length, extra=extra)
+            if head: return
+            with f.open("rb") as fh:
+                fh.seek(start); left = length
+                while left > 0:
+                    chunk = fh.read(min(65536, left))
+                    if not chunk: break
+                    self.wfile.write(chunk); left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def do_HEAD(self): self.do_GET(head=True)
 
@@ -292,7 +329,8 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         path = unquote(urlparse(self.path).path)
         decision_match = re.fullmatch(r"/projects/([^/]+)/decision", path)
-        if path not in ("/master","/settings") and not decision_match:
+        video_match = re.fullmatch(r"/projects/([^/]+)/video", path)
+        if path not in ("/master","/settings") and not decision_match and not video_match:
             return self.not_found()
         if not owner_ok(self.headers):
             return self.send_json({"error":"Owner permission লাগবে। সঠিক owner token দাও।"}, 403)
@@ -322,6 +360,21 @@ class H(BaseHTTPRequestHandler):
                     "note":("✅ Final OK সেভ হয়েছে। পরের ধাপের জন্য তৈরি — তবে এখনো কোথাও পোস্ট হয়নি।"
                             if decision == "approved" else
                             "❌ Reject সেভ হয়েছে। এটা পোস্ট হবে না।")})
+            elif video_match:
+                folder = project_folder(video_match.group(1))
+                if folder is None: return self.not_found()
+                if video_render.is_rendering(folder):
+                    return self.send_json({"error":"ভিডিও ইতিমধ্যে বানানো হচ্ছে — একটু অপেক্ষা করো।",
+                                           **video_render.get_status(folder)}, 409)
+                script = ""
+                for name in ("script_debate","topic_debate"):
+                    f = folder / "script" / f"{name}.md"
+                    if f.is_file():
+                        script = f.read_text(encoding="utf-8", errors="replace")
+                        if name == "script_debate": break
+                result = video_render.start_render(folder, script)
+                code = 200 if result.get("state") == "rendering" else 400
+                self.send_json(result, code)
             else:  # /settings
                 s = load_settings()
                 if "schedule_time" in payload:

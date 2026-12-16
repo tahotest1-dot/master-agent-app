@@ -9,6 +9,18 @@ textarea{height:80px}pre{white-space:pre-wrap;word-break:break-word}
 .proj{display:block;width:100%;text-align:left;background:#232a4d;color:#eee;margin:6px 0;padding:12px}
 .reject{background:#f87171;color:#1a0505}.decisionBtns button{margin:6px 8px 6px 0}
 .stageBox{background:#12172e;border-radius:8px;padding:12px;margin:10px 0}
+video{width:100%;max-width:340px;border-radius:12px;display:block;margin:10px auto;background:#000}
+.barWrap{background:#12172e;border-radius:8px;height:16px;overflow:hidden;margin:8px 0}
+.barFill{background:#ffb300;height:100%;width:0%;transition:width .5s}
+#flowWrap{position:relative;height:360px;background:#12172e;border-radius:12px;overflow:hidden;touch-action:pan-y}
+#flowSvg{position:absolute;inset:0;width:100%;height:100%}
+.node{position:absolute;width:104px;min-height:64px;background:#232a4d;color:#eee;border:2px solid #3a4370;border-radius:12px;padding:8px 6px;text-align:center;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none;box-sizing:border-box}
+.node b{display:block;font-size:15px}
+.node small{font-size:12px}
+.node.done{border-color:#4ade80}.node.running{border-color:#ffb300;animation:pulse 1s infinite}
+.node.failed{border-color:#f87171}.node.locked{opacity:.55}
+@keyframes pulse{50%{box-shadow:0 0 0 6px rgba(255,179,0,.25)}}
+
 </style></head>
 <body><h2>🤖 Tahsan Master Agent</h2>
 <button id="installBtn" style="display:none">📱 ফোনে অ্যাপ ইনস্টল করো</button>
@@ -37,10 +49,20 @@ textarea{height:80px}pre{white-space:pre-wrap;word-break:break-word}
 <ol>
 <li>মাস্টার টপিক বেছে নেয় (বিতর্ক করে যাচাই) → স্ক্রিপ্ট লেখে (আরেক AI সমালোচনা করে ঠিক করে) → টাইটেল/থাম্বনেইল/ডেসক্রিপশন বানায়।</li>
 <li>সবকিছু একটা <b>project</b>-এ জমা হয় (নিচের প্রজেক্ট লিস্টে দেখা যাবে)।</li>
-<li>তুমি দেখে <b>Final OK</b> দিলে তবেই পরের ধাপ (voice/video/পোস্ট)। OK না দিলে কিছুই পোস্ট হবে না।</li>
+<li>প্রজেক্ট খুলে <b>🎬 ভিডিও বানাও</b> চাপ দিলে স্ক্রিপ্ট থেকে সত্যিকারের ভিডিও (MP4) তৈরি হবে — দেখে download করে রাখো।</li>
+<li>ভিডিও বানানো মানেই পোস্ট না। <b>Final OK</b> ছাড়া কিছুই পোস্ট হবে না।</li>
 </ol></div>
 
 <div class="card"><h3>API Key স্ট্যাটাস</h3><div id="keys">লোড হচ্ছে…</div><p id="stage"></p></div>
+
+
+<div class="card"><h3>🔀 Workflow — কাজের ধাপ</h3>
+<p><small>তোমাকে drag করতে হবে না — Agent নিজেই একটার পর একটা ধাপ চালাবে। কোন ধাপে চাপ দিলে তার কাজ আর ফলাফল নিচে দেখবে। চাইলে node টেনে সরাতেও পারো।</small></p>
+<div id="flowWrap"><svg id="flowSvg"></svg></div>
+<p><button id="flowRunBtn" onclick="runWorkflow()">▶ পুরো Workflow চালাও (টপিক → স্ক্রিপ্ট → Voice → ভিডিও)</button></p>
+<pre id="flowOut"></pre>
+<div id="nodeDetail" class="stageBox">কোনো ধাপে চাপ দাও, বিস্তারিত এখানে দেখবে।</div>
+<p><small>⏰ প্রতিদিন সকাল ৯টায় অটো রান হয়। পোস্ট ধাপটা বন্ধ আছে — Final OK আর YouTube account connect ছাড়া কিছু পোস্ট হবে না।</small></p></div>
 
 <div class="card"><h3>মাস্টারকে বলো</h3>
 <label><small>Owner token (owner lock চালু থাকলে লাগবে; এই ফোনেই সেভ থাকবে)</small>
@@ -54,7 +76,7 @@ textarea{height:80px}pre{white-space:pre-wrap;word-break:break-word}
 <label><input id="schedOn" type="checkbox" checked style="width:auto"> অটো রান চালু</label>
 <br><button onclick="saveSchedule()">সেভ করো</button><pre id="schedOut"></pre></div>
 
-<div class="card"><h3>প্রজেক্ট</h3><p><small>প্রজেক্টে চাপ দিলে টপিক, স্ক্রিপ্ট আর টাইটেল খুলবে। দেখে Final OK বা Reject দাও।</small></p><div id="projects">লোড হচ্ছে…</div><div id="projectDetail"></div></div>
+<div class="card"><h3>প্রজেক্ট</h3><p><small>প্রজেক্টে চাপ দিলে টপিক, স্ক্রিপ্ট আর টাইটেল খুলবে। 🎬 ভিডিও বানাও চাপ দিলে ভিডিও তৈরি হবে। দেখে Final OK বা Reject দাও।</small></p><div id="projects">লোড হচ্ছে…</div><div id="projectDetail"></div></div>
 
 <script>
 const $=id=>document.getElementById(id);
@@ -81,6 +103,142 @@ async function load(){
   else $('projects').textContent='এখনো কোনো প্রজেক্ট নেই।';
  }catch(e){$('keys').textContent='স্ট্যাটাস লোড হয়নি — ইন্টারনেট/সার্ভার চেক করে পেজটা আবার খোলো।';}
 }
+
+// ---------- n8n-like workflow ----------
+const NODES=[
+ {id:'topic',icon:'🎯',label:'টপিক',x:2,y:4,desc:'Agent আজকের সেরা AI টপিক বেছে নেয় আর যাচাই করে।'},
+ {id:'script',icon:'📝',label:'স্ক্রিপ্ট',x:36,y:4,desc:'বাংলা ভয়েসওভার স্ক্রিপ্ট লেখা হয়, আরেক AI যাচাই করে ঠিক করে।'},
+ {id:'voice',icon:'🎙️',label:'Voice',x:70,y:4,desc:'স্ক্রিপ্ট থেকে বাংলা voice তৈরি হয় (free TTS)। না হলে সৎভাবে জানানো হয়।'},
+ {id:'video',icon:'🎬',label:'ভিডিও',x:70,y:46,desc:'Voice + লেখা দিয়ে vertical MP4 ভিডিও তৈরি হয়।'},
+ {id:'packaging',icon:'🖼️',label:'থাম্বনেইল/টাইটেল',x:36,y:46,desc:'টাইটেল, থাম্বনেইলের লেখা, ডেসক্রিপশন তৈরি হয়।'},
+ {id:'final_ok',icon:'✅',label:'Final OK',x:2,y:46,desc:'তুমি দেখে Final OK দিলে তবেই পরের ধাপ। OK ছাড়া পোস্ট হবে না।'},
+ {id:'post',icon:'🚀',label:'পোস্ট',x:36,y:80,desc:'এখন বন্ধ আছে। Final OK + YouTube account connect হলে তবেই পোস্ট হবে।'}];
+const EDGES=[['topic','script'],['script','voice'],['voice','video'],['video','packaging'],['packaging','final_ok'],['final_ok','post']];
+let nodeState={}, projectData=null, masterStage='idle';
+const STATUS_TXT={waiting:'⏳ অপেক্ষায়',running:'🔄 চলছে…',done:'✅ হয়ে গেছে',failed:'❌ সমস্যা হয়েছে',locked:'🔒 বন্ধ আছে'};
+function buildFlow(){
+ const wrap=$('flowWrap');
+ NODES.forEach(n=>{
+  const el=document.createElement('div');el.className='node';el.id='node-'+n.id;
+  el.style.left=n.x+'%';el.style.top=n.y+'%';
+  el.innerHTML='<b>'+n.icon+' '+n.label+'</b><small>⏳ অপেক্ষায়</small>';
+  let sx,sy,ox,oy,moved;
+  el.addEventListener('pointerdown',e=>{sx=e.clientX;sy=e.clientY;ox=el.offsetLeft;oy=el.offsetTop;moved=false;el.setPointerCapture(e.pointerId);});
+  el.addEventListener('pointermove',e=>{
+   if(sx===undefined)return;
+   const dx=e.clientX-sx,dy=e.clientY-sy;
+   if(Math.abs(dx)+Math.abs(dy)>6)moved=true;
+   if(moved){el.style.left=Math.max(0,Math.min(wrap.clientWidth-104,ox+dx))+'px';
+    el.style.top=Math.max(0,Math.min(wrap.clientHeight-70,oy+dy))+'px';drawEdges();}
+  });
+  el.addEventListener('pointerup',()=>{if(!moved)showNode(n.id);sx=undefined;});
+  wrap.appendChild(el);
+ });
+ drawEdges();
+}
+function nodeCenter(id){const el=$('node-'+id);return{x:el.offsetLeft+el.offsetWidth/2,y:el.offsetTop+el.offsetHeight/2};}
+function drawEdges(){
+ const svg=$('flowSvg'),wrap=$('flowWrap');
+ svg.setAttribute('viewBox','0 0 '+wrap.clientWidth+' '+wrap.clientHeight);
+ svg.textContent='';
+ EDGES.forEach(([a,b])=>{
+  const p=nodeCenter(a),q=nodeCenter(b);
+  const line=document.createElementNS('http://www.w3.org/2000/svg','line');
+  line.setAttribute('x1',p.x);line.setAttribute('y1',p.y);
+  line.setAttribute('x2',q.x);line.setAttribute('y2',q.y);
+  const st=nodeState[b];
+  line.setAttribute('stroke',st==='done'?'#4ade80':st==='running'?'#ffb300':'#3a4370');
+  line.setAttribute('stroke-width','3');line.setAttribute('stroke-dasharray','6 5');
+  svg.appendChild(line);
+ });
+}
+function setNode(id,st){
+ nodeState[id]=st;const el=$('node-'+id);if(!el)return;
+ el.className='node'+(st==='waiting'?'':' '+st);
+ el.querySelector('small').textContent=STATUS_TXT[st]||st;
+ drawEdges();
+}
+function stageText(id){
+ if(!projectData)return'';
+ const map={topic:'topic_debate',script:'script_debate',packaging:'packaging'};
+ const s=(projectData.stages||[]).find(x=>x.stage===map[id]);
+ return s?s.output:'';
+}
+function showNode(id){
+ const n=NODES.find(x=>x.id===id),box=$('nodeDetail');
+ box.textContent='';
+ const h=document.createElement('h4');h.textContent=n.icon+' '+n.label+' — '+(STATUS_TXT[nodeState[id]||'waiting']);box.appendChild(h);
+ const p=document.createElement('p');p.textContent=n.desc;box.appendChild(p);
+ let out=stageText(id);
+ if(id==='voice'&&projectData&&projectData.video){
+  out=projectData.video.voice_ok===true?'✅ বাংলা voice তৈরি হয়েছে।':
+      projectData.video.voice_ok===false?'⚠️ Voice হয়নি (free TTS কাজ করেনি) — ভিডিওতে শুধু হালকা সুর আছে।':
+      'ভিডিও বানালে voice তৈরি হবে।';
+ }
+ if(id==='video'&&projectData&&projectData.video){
+  const v=projectData.video;
+  out=v.state==='done'?'✅ ভিডিও তৈরি ('+(v.duration_sec||'')+' সেকেন্ড)। নিচের প্রজেক্টে গিয়ে দেখো আর download করো।':
+      v.state==='rendering'?'⏳ ভিডিও বানানো হচ্ছে… '+(v.progress||0)+'%':
+      v.state==='failed'?'⚠️ '+(v.error||'ভিডিও বানানো যায়নি।'):'প্রজেক্ট খুলে 🎬 ভিডিও বানাও চাপ দাও।';
+ }
+ if(id==='final_ok'&&projectData){
+  out=projectData.status==='approved'?'✅ তুমি Final OK দিয়েছো। তবু এখনো কোথাও পোস্ট হয়নি।':
+      projectData.status==='rejected'?'❌ তুমি Reject করেছো — এটা পোস্ট হবে না।':
+      '⏳ তোমার Final OK-এর অপেক্ষায়। নিচের প্রজেক্ট খুলে OK/Reject দাও।';
+ }
+ if(out){const pre=document.createElement('pre');pre.textContent=out.slice(0,3000);box.appendChild(pre);}
+ box.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+function refreshFlow(){
+ const has=!!projectData;
+ const stageDone=id=>!!stageText(id);
+ setNode('topic',masterStage==='topic_debate'?'running':stageDone('topic')?'done':'waiting');
+ setNode('script',masterStage==='script_debate'?'running':stageDone('script')?'done':'waiting');
+ setNode('packaging',masterStage==='packaging'?'running':stageDone('packaging')?'done':'waiting');
+ const v=has?projectData.video:null;
+ if(v&&v.state==='rendering'){setNode('voice','running');setNode('video','running');}
+ else if(v&&v.state==='done'){setNode('voice',v.voice_ok===false?'failed':'done');setNode('video','done');}
+ else if(v&&v.state==='failed'){setNode('voice','waiting');setNode('video','failed');}
+ else{setNode('voice','waiting');setNode('video','waiting');}
+ setNode('final_ok',has&&projectData.status==='approved'?'done':
+  has&&projectData.status==='rejected'?'failed':'waiting');
+ setNode('post','locked');
+}
+let flowPoll=null;
+function pollFlow(){
+ if(flowPoll)return;
+ flowPoll=setInterval(async()=>{
+  try{
+   const s=await(await fetch('/status')).json();
+   masterStage=s.stage;
+   if(currentProject){
+    projectData=await(await fetch('/projects/'+encodeURIComponent(currentProject))).json();
+   }
+   refreshFlow();
+   const busy=['topic_debate','script_debate','packaging'].includes(masterStage)||
+    (projectData&&projectData.video&&projectData.video.state==='rendering');
+   if(!busy){clearInterval(flowPoll);flowPoll=null;}
+  }catch(e){}
+ },3000);
+}
+async function runWorkflow(){
+ const ins=$('ins').value.trim()||'আজকের ট্রেন্ডিং AI টপিকে ভিডিও প্যাকেজ বানাও';
+ $('ins').value=ins;
+ $('flowRunBtn').disabled=true;
+ $('flowOut').textContent='▶ Workflow চলছে — টপিক → স্ক্রিপ্ট → টাইটেল তৈরি হচ্ছে…';
+ pollFlow();
+ await run();
+ if(currentProject){
+  $('flowOut').textContent='🎬 স্ক্রিপ্ট তৈরি। এখন Voice + ভিডিও বানানো হচ্ছে…';
+  pollFlow();
+  await makeVideo();
+  $('flowOut').textContent='⏳ ভিডিও বানানো চলছে — node-এ status দেখো। হয়ে গেলে প্রজেক্টে download করতে পারবে। Final OK ছাড়া পোস্ট হবে না।';
+ }else{
+  $('flowOut').textContent='⚠️ Workflow শুরু হয়নি — উপরে owner token ঠিক আছে কিনা দেখো।';
+ }
+ $('flowRunBtn').disabled=false;
+}
+
 let currentProject=null;
 async function openProject(name){
  currentProject=name;
@@ -89,6 +247,7 @@ async function openProject(name){
   const r=await fetch('/projects/'+encodeURIComponent(name));
   const d=await r.json().catch(()=>({}));
   if(!r.ok){box.textContent='⚠️ '+(d.error||'প্রজেক্ট খোলা যায়নি, আবার চেষ্টা করো।');return;}
+  projectData=d; refreshFlow();
   box.textContent='';
   const h=document.createElement('h4');h.textContent='📁 '+d.project;box.appendChild(h);
   const st=document.createElement('p');
@@ -98,6 +257,8 @@ async function openProject(name){
   d.stages.forEach(s=>{const div=document.createElement('div');div.className='stageBox';
    const t=document.createElement('h4');t.textContent=s.title;div.appendChild(t);
    const pre=document.createElement('pre');pre.textContent=s.output;div.appendChild(pre);box.appendChild(div);});
+  const vbox=document.createElement('div');vbox.className='stageBox';vbox.id='videoBox';
+  box.appendChild(vbox); renderVideoBox(d.video||{state:'none'}); if(d.video&&d.video.state==='rendering')pollVideo();
   const btns=document.createElement('div');btns.className='decisionBtns';
   const ok=document.createElement('button');ok.textContent='✅ Final OK';ok.onclick=()=>decide('approved');
   const no=document.createElement('button');no.className='reject';no.textContent='❌ Reject';no.onclick=()=>decide('rejected');
@@ -105,6 +266,69 @@ async function openProject(name){
   const msg=document.createElement('pre');msg.id='decisionMsg';box.appendChild(msg);
   box.scrollIntoView({behavior:'smooth'});
  }catch(e){box.textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — আবার চেষ্টা করো।';}
+}
+let videoPoll=null;
+function renderVideoBox(v){
+ const box=$('videoBox'); if(!box)return; box.textContent='';
+ const t=document.createElement('h4');t.textContent='🎬 ভিডিও';box.appendChild(t);
+ if(v.state==='done'){
+  const p=document.createElement('p');p.className='ok';
+  p.textContent='✅ ভিডিও তৈরি হয়েছে'+(v.duration_sec?' ('+v.duration_sec+' সেকেন্ড)':'');
+  box.appendChild(p);
+  if(v.voice_ok===false){const w=document.createElement('p');w.className='warn';
+   w.textContent='⚠️ Voice হয়নি (free TTS কাজ করেনি) — ভিডিওতে শুধু হালকা সুর আছে।';box.appendChild(w);}
+  const vid=document.createElement('video');vid.controls=true;vid.playsInline=true;
+  vid.src='/projects/'+encodeURIComponent(currentProject)+'/video.mp4?t='+Date.now();
+  box.appendChild(vid);
+  const a=document.createElement('a');
+  a.href='/projects/'+encodeURIComponent(currentProject)+'/video.mp4';
+  a.download=currentProject+'.mp4';
+  const db=document.createElement('button');db.textContent='⬇️ ভিডিও Download করো';
+  a.appendChild(db);box.appendChild(a);
+  const warn=document.createElement('p');warn.className='warn';
+  warn.textContent='⚠️ Download করে রাখো — server restart হলে ভিডিও মুছে যাবে। এটা কোথাও পোস্ট হয়নি; পোস্টের আগে Final OK লাগবে।';
+  box.appendChild(warn);
+  const again=document.createElement('button');again.textContent='🔄 আবার ভিডিও বানাও';
+  again.onclick=makeVideo;box.appendChild(again);
+ }else if(v.state==='rendering'){
+  const p=document.createElement('p');
+  p.textContent='⏳ ভিডিও বানানো হচ্ছে… '+(v.progress||0)+'% (free server ধীর, কয়েক মিনিট লাগতে পারে — পেজ খোলা রাখো)';
+  box.appendChild(p);
+  const wrap=document.createElement('div');wrap.className='barWrap';
+  const fill=document.createElement('div');fill.className='barFill';
+  fill.style.width=(v.progress||0)+'%';wrap.appendChild(fill);box.appendChild(wrap);
+ }else{
+  if(v.state==='failed'){const p=document.createElement('p');p.className='no';
+   p.textContent='⚠️ '+(v.error||'ভিডিও বানানো যায়নি, আবার চেষ্টা করো।');box.appendChild(p);}
+  const b=document.createElement('button');b.textContent='🎬 ভিডিও বানাও';
+  b.onclick=makeVideo;box.appendChild(b);
+  const p=document.createElement('p');
+  p.innerHTML='<small>স্ক্রিপ্ট থেকে বাংলা voice সহ vertical ভিডিও (MP4) তৈরি হবে। ভিডিও বানানো মানেই পোস্ট না — Final OK ছাড়া কিছু পোস্ট হবে না।</small>';
+  box.appendChild(p);
+ }
+}
+async function makeVideo(){
+ if(!currentProject)return;
+ renderVideoBox({state:'rendering',progress:2});
+ try{
+  const r=await fetch('/projects/'+encodeURIComponent(currentProject)+'/video',
+   {method:'POST',headers:{'Content-Type':'application/json',...authHeaders()},body:'{}'});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok && r.status!==409){renderVideoBox({state:'failed',
+   error:d.error||'ভিডিও শুরু হয়নি। উপরে সঠিক owner token বসিয়ে আবার চেষ্টা করো।'});return;}
+  pollVideo();
+ }catch(e){renderVideoBox({state:'failed',error:'সার্ভারে পৌঁছানো যায়নি — আবার চেষ্টা করো।'});}
+}
+function pollVideo(){
+ if(videoPoll)clearInterval(videoPoll);
+ videoPoll=setInterval(async()=>{
+  try{
+   const r=await fetch('/projects/'+encodeURIComponent(currentProject)+'/video/status');
+   const v=await r.json();
+   renderVideoBox(v);
+   if(v.state!=='rendering'){clearInterval(videoPoll);videoPoll=null;}
+  }catch(e){}
+ },3000);
 }
 async function decide(decision){
  if(!currentProject)return;
@@ -137,7 +361,7 @@ async function run(){
   }
  }catch(e){out.textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — ইন্টারনেট চেক করে আবার চেষ্টা করো।';}
  $('runBtn').disabled=false; await load();
- const m=out.textContent.match(/প্রজেক্ট তৈরি: (\S+)/); if(m)openProject(m[1]);
+ const m=out.textContent.match(/প্রজেক্ট তৈরি: (\S+)/); if(m){await openProject(m[1]);} refreshFlow();
 }
 async function saveSchedule(){
  const out=$('schedOut'); out.textContent='সেভ হচ্ছে…';
@@ -150,7 +374,20 @@ async function saveSchedule(){
  }catch(e){out.textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — আবার চেষ্টা করো।';}
  load();
 }
-load();
+buildFlow(); refreshFlow();
+load().then(async()=>{
+ try{
+  const s=await(await fetch('/status')).json();
+  masterStage=s.stage;
+  if(s.projects&&s.projects.length&&!currentProject){
+   currentProject=s.projects[s.projects.length-1];
+   projectData=await(await fetch('/projects/'+encodeURIComponent(currentProject))).json();
+  }
+  refreshFlow();
+  if(projectData&&projectData.video&&projectData.video.state==='rendering')pollFlow();
+ }catch(e){}
+});
+window.addEventListener('resize',drawEdges);
 if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}
 let deferredPrompt=null;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;
