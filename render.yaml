@@ -22,3 +22,7 @@ services:
         value: "09:00"
       - key: SCHEDULE_ENABLED
         value: "1"
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: GITHUB_REPO
+        value: "tahotest1-dot/master-agent-app"

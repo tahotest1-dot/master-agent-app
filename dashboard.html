@@ -116,7 +116,7 @@ select{background:#fff;color:#111;border-radius:8px;padding:9px;box-sizing:borde
 <label><input id="schedOn" type="checkbox" checked style="width:auto"> অটো রান চালু</label>
 <br><button onclick="saveSchedule()">সেভ করো</button><pre id="schedOut"></pre></div>
 
-<div class="card"><h3>প্রজেক্ট</h3><p><small>প্রজেক্টে চাপ দিলে টপিক, স্ক্রিপ্ট আর টাইটেল খুলবে। 🎬 ভিডিও বানাও চাপ দিলে ভিডিও তৈরি হবে। দেখে Final OK বা Reject দাও।</small></p><div id="projects">লোড হচ্ছে…</div><div id="projectDetail"></div></div>
+<div class="card"><h3>প্রজেক্ট</h3><p><small>প্রজেক্টে চাপ দিলে টপিক, স্ক্রিপ্ট আর টাইটেল খুলবে। 🎬 ভিডিও বানাও চাপ দিলে ভিডিও তৈরি হবে, 🎞️ Remotion অংশে প্রফেশনাল motion-graphics-এর scene JSON + render পাবে। দেখে Final OK বা Reject দাও।</small></p><div id="projects">লোড হচ্ছে…</div><div id="projectDetail"></div></div>
 
 <script>
 const $=id=>document.getElementById(id);
@@ -155,10 +155,11 @@ const NODE_DEFS={
  script:{icon:'📝',label:'স্ক্রিপ্ট',desc:'বাংলা ভয়েসওভার স্ক্রিপ্ট লেখা হয়, আরেক AI যাচাই করে ঠিক করে।'},
  voice:{icon:'🎙️',label:'Voice',desc:'স্ক্রিপ্ট থেকে বাংলা voice তৈরি হয় (free TTS)। এই node না থাকলে ভিডিওতে voice হবে না।'},
  video:{icon:'🎬',label:'ভিডিও',desc:'Voice + লেখা দিয়ে vertical MP4 ভিডিও তৈরি হয়, বেছে নেওয়া emotion-এর রঙে।'},
+ remotion:{icon:'🎞️',label:'Remotion ভিডিও',desc:'Claude+Remotion ধাঁচের প্রফেশনাল motion-graphics (1080×1920)। Scene JSON তৈরি হয়; GitHub token থাকলে Actions-এ auto render, না থাকলে 🔒 manual download করে চালাতে হয়।'},
  packaging:{icon:'🖼️',label:'থাম্বনেইল/টাইটেল',desc:'টাইটেল, থাম্বনেইলের লেখা, ডেসক্রিপশন তৈরি হয়।'},
  final_ok:{icon:'✅',label:'Final OK',desc:'তুমি দেখে Final OK দিলে তবেই পরের ধাপ। OK ছাড়া পোস্ট হবে না।'},
  post:{icon:'🚀',label:'পোস্ট',desc:'🔒 এখন বন্ধ আছে। Final OK + YouTube account connect হলে তবেই পোস্ট হবে।'}};
-const STANDARD_CHAIN=['topic','script','voice','video','packaging','final_ok','post'];
+const STANDARD_CHAIN=['topic','script','voice','video','remotion','packaging','final_ok','post'];
 let chain=STANDARD_CHAIN.slice(), triggerType='schedule';
 try{const c=JSON.parse(localStorage.getItem('workflowNodes')||'null');
  if(Array.isArray(c)&&c.length)chain=c.filter(id=>NODE_DEFS[id]);
@@ -283,6 +284,12 @@ function showNode(id){
       v.state==='rendering'?'⏳ ভিডিও বানানো হচ্ছে… '+(v.progress||0)+'%':
       v.state==='failed'?'⚠️ '+(v.error||'ভিডিও বানানো যায়নি।'):'প্রজেক্ট খুলে 🎬 ভিডিও বানাও চাপ দাও।';
  }
+ if(id==='remotion'&&projectData&&projectData.remotion){
+  const r=projectData.remotion;
+  out=r.scene_ready?('✅ Scene JSON তৈরি ('+(r.scene_count||'?')+' scene, '+(r.total_seconds||'?')+' সেকেন্ড)। '+(r.render_note||''))
+   :(r.note||'প্রজেক্ট খুলে 🎞️ Remotion scene বানাও চাপ দাও।');
+  if(!r.token_set)out+='\n🔒 GitHub token যুক্ত নেই — auto render বন্ধ, manual পথ খোলা আছে।';
+ }
  if(id==='final_ok'&&projectData){
   out=projectData.status==='approved'?'✅ তুমি Final OK দিয়েছো। তবু এখনো কোথাও পোস্ট হয়নি।':
       projectData.status==='rejected'?'❌ তুমি Reject করেছো — এটা পোস্ট হবে না।':
@@ -313,6 +320,10 @@ function refreshFlow(){
  else if(v&&v.state==='done'){setNode('voice',v.voice_ok===false?'failed':'done');setNode('video','done');}
  else if(v&&v.state==='failed'){setNode('voice','waiting');setNode('video','failed');}
  else{setNode('voice','waiting');setNode('video','waiting');}
+ const rm=has?projectData.remotion:null;
+ if(rm&&rm.render_state==='dispatched')setNode('remotion','running');
+ else if(rm&&rm.scene_ready)setNode('remotion',rm.token_set?'done':'locked');
+ else setNode('remotion','waiting');
  setNode('final_ok',has&&projectData.status==='approved'?'done':
   has&&projectData.status==='rejected'?'failed':'waiting');
  setNode('post','locked');
@@ -345,6 +356,7 @@ async function runWorkflow(){
   $('flowOut').textContent='🎬 স্ক্রিপ্ট তৈরি। এখন '+(chain.includes('voice')?'Voice + ':'')+'ভিডিও বানানো হচ্ছে…';
   pollFlow();
   await makeVideo();
+  if(chain.includes('remotion')){await makeRemotionScene(true);}
   $('flowOut').textContent='⏳ ভিডিও বানানো চলছে — node-এ status দেখো। হয়ে গেলে প্রজেক্টে download করতে পারবে। Final OK ছাড়া পোস্ট হবে না।';
  }else if(currentProject){
   $('flowOut').textContent='✅ প্রজেক্ট তৈরি। ভিডিও node chain-এ নেই বলে ভিডিও বানানো হয়নি — প্রজেক্ট খুলে 🎬 ভিডিও বানাও চাপ দিলে হবে।';
@@ -380,6 +392,8 @@ async function openProject(name){
    const pre=document.createElement('pre');pre.textContent=s.output;div.appendChild(pre);box.appendChild(div);});
   const vbox=document.createElement('div');vbox.className='stageBox';vbox.id='videoBox';
   box.appendChild(vbox); renderVideoBox(d.video||{state:'none'}); if(d.video&&d.video.state==='rendering')pollVideo();
+  const rbox=document.createElement('div');rbox.className='stageBox';rbox.id='remotionBox';
+  box.appendChild(rbox); renderRemotionBox(d.remotion||{});
   const btns=document.createElement('div');btns.className='decisionBtns';
   const ok=document.createElement('button');ok.textContent='✅ Final OK';ok.onclick=()=>decide('approved');
   const no=document.createElement('button');no.className='reject';no.textContent='❌ Reject';no.onclick=()=>decide('rejected');
@@ -450,6 +464,69 @@ function pollVideo(){
    if(v.state!=='rendering'){clearInterval(videoPoll);videoPoll=null;}
   }catch(e){}
  },3000);
+}
+function renderRemotionBox(r){
+ const box=$('remotionBox'); if(!box)return; box.textContent='';
+ const t=document.createElement('h4');t.textContent='🎞️ Remotion ভিডিও (প্রফেশনাল motion-graphics)';box.appendChild(t);
+ const p=document.createElement('p');
+ if(r.scene_ready){
+  p.className='ok';
+  p.textContent='✅ Scene JSON তৈরি'+(r.scene_count?' ('+r.scene_count+' scene, '+r.total_seconds+' সেকেন্ড)':'')+(r.scene_source?' — তৈরি করেছে: '+r.scene_source:'');
+ }else{
+  p.innerHTML='<small>স্ক্রিপ্ট থেকে Remotion scene JSON (hook→step→warning→CTA, phone mockup/icon, subtitle) তৈরি হবে।</small>';
+ }
+ box.appendChild(p);
+ if(r.render_note){const n=document.createElement('p');n.textContent=r.render_note;box.appendChild(n);}
+ const b1=document.createElement('button');b1.textContent=r.scene_ready?'🔄 আবার scene JSON বানাও':'🎞️ Remotion scene JSON বানাও';
+ b1.onclick=()=>makeRemotionScene(false);box.appendChild(b1);
+ if(r.scene_ready){
+  const a=document.createElement('a');
+  a.href='/projects/'+encodeURIComponent(currentProject)+'/scene.json';
+  a.download=currentProject+'-scene.json';
+  const db=document.createElement('button');db.textContent='⬇️ scene.json Download';
+  a.appendChild(db);box.appendChild(a);
+  const b2=document.createElement('button');
+  b2.textContent=r.token_set?'🚀 GitHub Actions-এ Remotion render চালাও':'🔒 Auto render (GitHub token লাগবে)';
+  b2.onclick=renderRemotion;box.appendChild(b2);
+  const pre=document.createElement('pre');pre.id='scenePreview';box.appendChild(pre);
+  fetch('/projects/'+encodeURIComponent(currentProject)+'/scene.json')
+   .then(x=>x.json()).then(j=>{pre.textContent=JSON.stringify(j,null,1).slice(0,3000);})
+   .catch(()=>{pre.textContent='';});
+ }
+ if(!r.token_set){
+  const w=document.createElement('p');w.className='warn';
+  w.innerHTML='🔒 GitHub token যুক্ত নেই — auto render হবে না। Manual পথ: scene.json download করে <a href="'+(r.actions_url||'#')+'" target="_blank" rel="noopener">GitHub Actions → Render Remotion video → Run workflow</a>-এ scene JSON বসিয়ে চালাও, শেষে artifact থেকে MP4 download করো।';
+  box.appendChild(w);
+ }
+ const msg=document.createElement('pre');msg.id='remotionMsg';box.appendChild(msg);
+}
+async function makeRemotionScene(autoRender){
+ if(!currentProject)return;
+ const msg=$('remotionMsg'); if(msg)msg.textContent='Scene JSON বানানো হচ্ছে…';
+ try{
+  const r=await fetch('/projects/'+encodeURIComponent(currentProject)+'/remotion/scene',
+   {method:'POST',headers:{'Content-Type':'application/json',...authHeaders()},body:'{}'});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){if(msg)msg.textContent='⚠️ '+(d.error||'Scene হয়নি। সঠিক owner token বসিয়ে আবার চেষ্টা করো।');return;}
+  if(projectData)projectData.remotion=d;
+  renderRemotionBox(d); refreshFlow();
+  const m2=$('remotionMsg'); if(m2)m2.textContent=d.message||'✅ Scene তৈরি।';
+  if(autoRender&&d.token_set)await renderRemotion();
+ }catch(e){if(msg)msg.textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — আবার চেষ্টা করো।';}
+}
+async function renderRemotion(){
+ if(!currentProject)return;
+ const msg=$('remotionMsg'); if(msg)msg.textContent='GitHub Actions-এ render পাঠানো হচ্ছে…';
+ try{
+  const r=await fetch('/projects/'+encodeURIComponent(currentProject)+'/remotion/render',
+   {method:'POST',headers:{'Content-Type':'application/json',...authHeaders()},
+    body:JSON.stringify({composition:'Short'})});
+  const d=await r.json().catch(()=>({}));
+  if(projectData)projectData.remotion=d;
+  renderRemotionBox(d); refreshFlow();
+  const m2=$('remotionMsg');
+  if(m2)m2.textContent=(r.ok?'✅ ':'⚠️ ')+(d.message||d.error||'');
+ }catch(e){if(msg)msg.textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — আবার চেষ্টা করো।';}
 }
 async function decide(decision){
  if(!currentProject)return;

@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlparse, unquote
 from zoneinfo import ZoneInfo
 import video_render
+import remotion_scene
 
 BASE = Path(__file__).parent
 ICONS = (BASE / "icons").resolve()
@@ -50,7 +51,7 @@ EMOTIONS = {
  "serious": ("সিরিয়াস/সতর্ক", "Serious/warning tone; clear cautions, honest limits up front."),
  "happy_cta": ("হাসিখুশি CTA", "Smiling, happy tone; cheerful strong CTA at the end."),
 }
-NODE_IDS = ("topic","script","voice","video","packaging","final_ok","post")
+NODE_IDS = ("topic","script","voice","video","remotion","packaging","final_ok","post")
 STANDARD_CHAIN = list(NODE_IDS)
 TRIGGER_TYPES = ("schedule","manual")  # gmail trigger NOT connected (honest, disabled in UI)
 
@@ -221,6 +222,133 @@ def scheduler():
             pass  # scheduler must never die
         time.sleep(20)
 
+# ---------- Remotion (GitHub Actions free render) ----------
+GH_REPO = os.getenv("GITHUB_REPO", "tahotest1-dot/master-agent-app").strip()
+
+def remotion_status(folder=None):
+    st = {"token_set": bool(os.getenv("GITHUB_TOKEN", "").strip()),
+          "repo": GH_REPO, "scene_ready": False, "render_state": "none",
+          "actions_url": f"https://github.com/{GH_REPO}/actions/workflows/render-video.yml"}
+    if folder is not None:
+        st["scene_ready"] = (folder / "video" / "scene.json").is_file()
+        try:
+            r = json.loads((folder / "video" / "remotion.json").read_text(encoding="utf-8"))
+            if isinstance(r, dict):
+                st.update({k: r.get(k) for k in
+                           ("render_state", "render_note", "scene_source",
+                            "scene_count", "total_seconds") if r.get(k) is not None})
+        except Exception:
+            pass
+    if not st["token_set"]:
+        st["note"] = ("🔒 GitHub token যুক্ত নেই — auto render বন্ধ। Manual: scene JSON "
+                      "download করে GitHub Actions-এ Render Remotion video চালাও, "
+                      "অথবা Render Environment-এ GITHUB_TOKEN বসাও।")
+    return st
+
+def _project_script_meta(folder):
+    script = ""
+    for name in ("script_debate", "topic_debate"):
+        f = folder / "script" / f"{name}.md"
+        if f.is_file():
+            script = f.read_text(encoding="utf-8", errors="replace")
+            if name == "script_debate":
+                break
+    meta = {}
+    try:
+        m = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+        if isinstance(m, dict):
+            meta = m
+    except Exception:
+        pass
+    return script, meta
+
+def make_scene_json(folder):
+    """AI (Gemini/router) scene JSON, deterministic fallback. Saves
+    video/scene.json. Returns (scene_json, source, errors)."""
+    script, meta = _project_script_meta(folder)
+    if not script.strip():
+        return None, None, ["স্ক্রিপ্ট নেই — আগে Workflow চালিয়ে স্ক্রিপ্ট বানাও"]
+    topic = meta.get("instruction", "")[:80]
+    scene_json, source, errors = None, "fallback", []
+    if available():
+        reply = ai(MASTER_RULES, remotion_scene.scene_prompt(
+            script, topic, meta.get("video_type_label", "AI টিউটোরিয়াল"),
+            meta.get("emotion_label", "উৎসাহী")))
+        parsed = remotion_scene.parse_ai_json(reply.get("text"))
+        if parsed:
+            scene_json, errors = remotion_scene.validate_and_repair(
+                parsed, topic, meta.get("video_type"), meta.get("emotion"))
+            if scene_json:
+                source = reply.get("provider") or "ai"
+    if scene_json is None:
+        scene_json = remotion_scene.fallback_scene_json(
+            script, topic, meta.get("video_type"), meta.get("emotion"))
+        source = "fallback"
+    if scene_json is None:
+        return None, None, errors or ["scene JSON বানানো যায়নি"]
+    (folder / "video").mkdir(parents=True, exist_ok=True)
+    (folder / "video" / "scene.json").write_text(
+        json.dumps(scene_json, ensure_ascii=False, indent=1), encoding="utf-8")
+    record = {"scene_source": source, "scene_count": len(scene_json["scenes"]),
+              "total_seconds": round(sum(x["seconds"] for x in scene_json["scenes"]), 1),
+              "render_state": "scene_ready",
+              "render_note": "Scene JSON তৈরি। এবার Remotion render চালাও।"}
+    try:
+        (folder / "video" / "remotion.json").write_text(
+            json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return scene_json, source, errors
+
+def trigger_remotion_render(folder, composition="Short"):
+    """repository_dispatch to GitHub Actions. Token env only; honest
+    disabled result when missing. Never logs/returns the token."""
+    token = os.getenv("GITHUB_TOKEN", "").strip()
+    scene_file = folder / "video" / "scene.json"
+    if not scene_file.is_file():
+        scene_json, source, errors = make_scene_json(folder)
+        if scene_json is None:
+            return 400, {"error": "⚠️ " + "; ".join(errors)}
+    else:
+        scene_json = json.loads(scene_file.read_text(encoding="utf-8"))
+    if not token:
+        return 409, {"status": "manual_needed", **remotion_status(folder),
+                     "message": ("🔒 GitHub token যুক্ত নেই বলে auto render শুরু হয়নি। "
+                                 "Scene JSON তৈরি আছে — download করে GitHub Actions-এ "
+                                 "manual চালাও, অথবা GITHUB_TOKEN বসাও।")}
+    body = json.dumps({"event_type": "render-video", "client_payload": {
+        "project": folder.name, "composition": composition,
+        "scene": scene_json}}).encode()
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{GH_REPO}/dispatches", data=body,
+        headers={"Content-Type": "application/json",
+                 "Authorization": "Bearer " + token,
+                 "Accept": "application/vnd.github+json",
+                 "X-GitHub-Api-Version": "2022-11-28"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            code = r.status
+    except urllib.error.HTTPError as e:
+        return 502, {"error": f"GitHub render শুরু হয়নি (HTTP {e.code}) — token-এর "
+                              "permission (Actions: write) যাচাই করো।"}
+    except Exception as e:
+        return 502, {"error": f"GitHub-এ পৌঁছানো যায়নি ({type(e).__name__}) — আবার চেষ্টা করো।"}
+    record = {"render_state": "dispatched",
+              "render_note": "GitHub Actions-এ render চলছে — শেষ হলে Actions পেজ থেকে MP4 artifact download করো।"}
+    try:
+        old = {}
+        try:
+            old = json.loads((folder / "video" / "remotion.json").read_text(encoding="utf-8"))
+        except Exception:
+            pass
+        old.update(record)
+        (folder / "video" / "remotion.json").write_text(
+            json.dumps(old, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return 200, {"ok": True, "github_status": code, **remotion_status(folder),
+                 "message": record["render_note"]}
+
 # ---------- HTTP ----------
 STATIC = {"/manifest.json": ("manifest.json","application/manifest+json; charset=utf-8"),
           "/sw.js": ("sw.js","application/javascript; charset=utf-8")}
@@ -263,6 +391,7 @@ def project_detail(name):
         pass
     return {"project":folder.name,"stages":stages,"decision":decision,"meta":meta,
             "video":video_render.get_status(folder),
+            "remotion":remotion_status(folder),
             "status":decision["decision"] if decision else "awaiting_final_ok"}
 
 def owner_ok(headers):
@@ -327,6 +456,7 @@ class H(BaseHTTPRequestHandler):
                     "owner_lock": bool(os.getenv("OWNER_TOKEN","").strip()),
                     "stage":state["last_stage"],"last_run":state["last_run"],
                     "schedule":s,"next_daily_run":next_run(s),
+                    "remotion":remotion_status(),
                     "projects":sorted(d.name for d in PROJECTS.iterdir() if d.is_dir())}, head=head)
             elif path == "/settings":
                 s = load_settings()
@@ -340,6 +470,13 @@ class H(BaseHTTPRequestHandler):
                 f = folder / "video" / "video.mp4" if folder else None
                 if f is None or not f.is_file(): return self.not_found(head)
                 self.send_video(f, head)
+            elif re.fullmatch(r"/projects/([^/]+)/scene\.json", path):
+                folder = project_folder(path.split("/")[2])
+                f = folder / "video" / "scene.json" if folder else None
+                if f is None or not f.is_file(): return self.not_found(head)
+                self.send_bytes(f.read_bytes(), "application/json; charset=utf-8",
+                                head=head, extra={"Content-Disposition":
+                                f'attachment; filename="{folder.name}-scene.json"'})
             elif path.startswith("/projects/"):
                 detail = project_detail(path[len("/projects/"):])
                 if detail is None: return self.not_found(head)
@@ -394,7 +531,10 @@ class H(BaseHTTPRequestHandler):
         path = unquote(urlparse(self.path).path)
         decision_match = re.fullmatch(r"/projects/([^/]+)/decision", path)
         video_match = re.fullmatch(r"/projects/([^/]+)/video", path)
-        if path not in ("/master","/settings") and not decision_match and not video_match:
+        scene_match = re.fullmatch(r"/projects/([^/]+)/remotion/scene", path)
+        remotion_match = re.fullmatch(r"/projects/([^/]+)/remotion/render", path)
+        if (path not in ("/master","/settings") and not decision_match
+                and not video_match and not scene_match and not remotion_match):
             return self.not_found()
         if not owner_ok(self.headers):
             return self.send_json({"error":"Owner permission লাগবে। সঠিক owner token দাও।"}, 403)
@@ -451,6 +591,25 @@ class H(BaseHTTPRequestHandler):
                     video_type=meta.get("video_type"),
                     use_voice="voice" in chain)
                 code = 200 if result.get("state") == "rendering" else 400
+                self.send_json(result, code)
+            elif scene_match:
+                folder = project_folder(scene_match.group(1))
+                if folder is None: return self.not_found()
+                scene_json, source, errors = make_scene_json(folder)
+                if scene_json is None:
+                    return self.send_json({"error": "⚠️ " + "; ".join(errors)}, 400)
+                self.send_json({"ok": True, "source": source,
+                    "scene_count": len(scene_json["scenes"]),
+                    "total_seconds": round(sum(x["seconds"] for x in scene_json["scenes"]), 1),
+                    "scene": scene_json, "warnings": errors,
+                    **remotion_status(folder),
+                    "message": "✅ Remotion scene JSON তৈরি হয়েছে।"})
+            elif remotion_match:
+                folder = project_folder(remotion_match.group(1))
+                if folder is None: return self.not_found()
+                comp = payload.get("composition")
+                code, result = trigger_remotion_render(
+                    folder, comp if comp in ("Short", "Long") else "Short")
                 self.send_json(result, code)
             else:  # /settings
                 s = load_settings()
