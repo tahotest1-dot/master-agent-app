@@ -14,8 +14,7 @@ jobs:
           ls -la master-agent-app
           if [ -f master-agent-app/.github/workflows/render-video.yml ]; then cp master-agent-app/.github/workflows/render-video.yml ./render-video.yml.txt; rm master-agent-app/.github/workflows/render-video.yml; fi
           cp -a master-agent-app/. .
-          rm -rf master-agent-app master-agent-app.zip __MACOSX .github/workflows/extract-zip.yml
-          find . -path ./.git -prune -o -name .DS_Store -print -delete
+          rm -rf master-agent-app master-agent-app.zip __MACOSX .github/workflows/extract-zip.yml .DS_Store
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
