@@ -1,0 +1,42 @@
+name: Extract zip to root
+"on":
+  push:
+    paths: ["master-agent-app.zip"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract and flatten
+        run: |
+          set -e
+          rm -rf _extract && mkdir _extract
+          unzip -o master-agent-app.zip -d _extract
+          find _extract -maxdepth 3 | head -n 100
+          SRC="_extract"
+          if [ ! -f _extract/app.py ]; then
+            APP=$(find _extract -maxdepth 3 -name app.py | head -n 1)
+            if [ -n "$APP" ]; then SRC=$(dirname "$APP"); fi
+          fi
+          echo "Source: $SRC"
+          cp -a _extract/. ./
+          if [ "$SRC" != "_extract" ]; then
+            cp -a "$SRC"/. ./
+            WRAP=$(echo "$SRC" | cut -d/ -f2)
+            rm -rf "$WRAP"
+          fi
+          rm -rf _extract __MACOSX master-agent-app.zip
+          rm -f .github/workflows/extract.yml
+          ls -la
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Deploy updated Master Agent code with video render + workflow UI"
+          git push
