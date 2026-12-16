@@ -33,3 +33,13 @@ Play Store-এ দেওয়ার মতো আসল APK লাগলে হ
 ## Owner lock + সময় বদলানো
 - Render Environment-এ `OWNER_TOKEN` বসালে dashboard থেকে কাজ চালানো/সময় বদলাতে token লাগবে; লিংক জানা সাধারণ user শুধু দেখতে পারবে।
 - অটো রানের সময় dashboard থেকেই বদলানো যায় (settings.json-এ সেভ হয়)। Render free-তে restart/redeploy হলে সেটা মুছে যেতে পারে — স্থায়ী করতে Render Environment-এ `SCHEDULE_TIME=09:00` (HH:MM, বাংলাদেশ সময়) বসাও।
+
+## Integrated workstreams (local, deploy pending)
+- `multi_ai.py`: trending topic sourcing (`GET /topics`, owner `POST /topics/refresh`),
+  scoring gate, 4-role debate when >=2 providers keyed; else honest single-AI label.
+- `voice_chain.py`: clone_hf (hook+CTA only) -> gemini_tts (key present only) ->
+  azure_f0 -> google_free; `clone_used` honesty, SRT + generation sheet in project.
+- `auth_google.py`: `/auth/login|callback|logout|me`, `/owner`, `authorize()` on POSTs;
+  no `GOOGLE_CLIENT_ID` = login honest-disabled, owner-token fallback keeps working.
+- `publish_youtube.py`: caption + thumbnail PNG in packaging, publish endpoint
+  honest 409 until YT env vars set, Final OK gate enforced in code.

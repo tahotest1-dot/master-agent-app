@@ -3,19 +3,26 @@ Run: python3 app.py  (PORT env, default 8000)
 Keys come from environment variables only, never from code.
 Optional owner lock: set OWNER_TOKEN env; then POST /master and
 POST /settings need header X-Owner-Token with that value."""
+import html as html_lib
 import hmac, json, os, re, threading, time, urllib.request, urllib.error
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, unquote
+from urllib.parse import urlparse, unquote, parse_qs
 from zoneinfo import ZoneInfo
 import video_render
 import remotion_scene
+import multi_ai
+import voice_chain
+import auth_google
+import publish_youtube
 
 BASE = Path(__file__).parent
 ICONS = (BASE / "icons").resolve()
 PROJECTS = BASE / "projects"; PROJECTS.mkdir(exist_ok=True)
 SETTINGS_FILE = BASE / "settings.json"
+TOPICS_FILE = BASE / "topics.json"
+MEMBERS_FILE = BASE / "members.json"
 TZ = ZoneInfo("Asia/Dhaka")
 MAX_BODY = 32 * 1024
 
@@ -126,6 +133,72 @@ def ai(system, user, exclude=()):
             errors.append(f'{p["name"]}: {type(e).__name__}')
     return {"provider":None,"text":None,"errors":errors}
 
+def ai_mode():
+    """Honest debate mode: multi only if >=2 providers actually keyed."""
+    keyed = [p["name"] for p in available()]
+    mode = "multi" if len(keyed) >= 2 else "single" if keyed else "none"
+    note = ("🤖 Multi-AI debate চালু — " + ", ".join(keyed) +
+            " একসাথে draft/critique/verify/judge করে।" if mode == "multi"
+            else "⚠️ এখন একটাই AI (" + keyed[0] + ") — নিজে draft+যাচাই করে; "
+                 "সত্যিকারের multi-AI debate-এর জন্য আরেকটা provider-এর "
+                 "free key লাগবে (Groq/OpenRouter)।" if mode == "single"
+            else "⚠️ কোনো AI key নেই — কাজ শুরু হবে না।")
+    return {"mode": mode, "providers_keyed": keyed, "note": note}
+
+def _provider_by_name(name):
+    for p in PROVIDERS:
+        if p["name"] == name:
+            return p
+    raise KeyError(name)
+
+def load_topics():
+    try:
+        d = json.loads(TOPICS_FILE.read_text(encoding="utf-8"))
+        if isinstance(d, dict):
+            return d
+    except Exception:
+        pass
+    return {"status": "never_refreshed", "ranked": [], "chosen": None,
+            "signals": {}, "errors": [],
+            "note": "এখনো trending টপিক খোঁজা হয়নি — 🔍 টপিক খোঁজো চাপো (owner)।"}
+
+def refresh_topics():
+    """Free signals (Trends BD RSS + YouTube search + channel RSS),
+    then AI candidates scored by code. Every failure reported honestly."""
+    signals = multi_ai.collect_signals()
+    counts = {k: len(signals.get(k, [])) for k in ("trends", "youtube", "channels")}
+    done = []
+    for d in PROJECTS.iterdir():
+        if d.is_dir():
+            try:
+                m = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+                if m.get("instruction"):
+                    done.append(m["instruction"][:120])
+            except Exception:
+                pass
+    result = {"at": datetime.now(TZ).isoformat(), "signals": counts,
+              "signal_errors": signals.get("errors", []),
+              "facebook_note": "Facebook Reels-এর free public API নেই — manual signal ছাড়া আসে না, ভুয়া দেখানো হয় না।",
+              **ai_mode()}
+    if not available():
+        result.update(status="key_needed_for_candidates", ranked=[], chosen=None,
+            note="Trending signal আনা হয়েছে, কিন্তু টপিক সাজাতে অন্তত একটা AI key লাগবে।")
+    else:
+        debate = multi_ai.Debate([p["name"] for p in available()],
+            lambda name, system, user: call_provider(_provider_by_name(name), system, user))
+        picked = multi_ai.pick_topic(debate, signals, done)
+        result.update(status=picked["status"], ranked=picked.get("ranked", []),
+                      chosen=picked.get("chosen"),
+                      candidates_by=picked.get("candidates_by"),
+                      errors=picked.get("errors", []),
+                      note=picked.get("note") or
+                           "✅ ২০+ স্কোর পাওয়া টপিক বেছে নেওয়া হয়েছে (প্রমাণসহ)।")
+    try:
+        TOPICS_FILE.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return result
+
 MASTER_RULES = ("You work for Tahsan, Bengali AI-tutorial creator. Simple spoken Bangla, "
  "beginner-friendly, hook first 3 seconds, zero-to-finish steps, honest free limits, "
  "never copy others, end with CTA. Draft, then self-check: cut weak lines, add missing steps.")
@@ -167,7 +240,9 @@ def run_master(instruction, video_type=None, emotion=None, trigger_type=None, wo
         meta = {"video_type":video_type,"video_type_label":VIDEO_TYPES[video_type][0],
                 "emotion":emotion,"emotion_label":EMOTIONS[emotion][0],
                 "trigger_type":trigger_type,"workflow_nodes":chain,
-                "instruction":instruction[:500],"created_at":now.isoformat()}
+                "instruction":instruction[:500],"created_at":now.isoformat(),
+                "ai_mode":ai_mode()["mode"],
+                "providers_keyed":ai_mode()["providers_keyed"]}
         try:
             (folder/"meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         except OSError:
@@ -176,28 +251,61 @@ def run_master(instruction, video_type=None, emotion=None, trigger_type=None, wo
                  f"Emotion/tone: {EMOTIONS[emotion][0]} — {EMOTIONS[emotion][1]} "
                  f"Write every line in this type and emotion.")
         results = []; context = instruction + "\n" + style
+        chosen = load_topics().get("chosen")
+        if chosen and "topic" in chain:
+            context += ("\nTrending topic already scored by topic system "
+                        f"({chosen.get('total')}/30, evidence-based): "
+                        f"{chosen.get('topic','')} — verify, do not copy others.")
+        debate = None
+        if len(available()) >= 2:
+            debate = multi_ai.Debate([p["name"] for p in available()],
+                lambda n, system, user: call_provider(_provider_by_name(n), system, user))
         for name, task in stages:
             state["last_stage"] = name
-            draft = ai(MASTER_RULES, f"Instruction: {context}\nStage: {name}. {task}")
-            if not draft["text"]:
-                results.append({"stage":name,"status":"all_providers_failed","errors":draft.get("errors",[])})
-                break
-            critique = ai(MASTER_RULES,
-                f"Critique and improve this {name} output. Fix weak parts, keep best:\n{draft['text']}",
-                exclude=(draft["provider"],))
-            final = critique["text"] or draft["text"]
+            if debate is not None:
+                # True multi-AI: draft -> critique -> verify -> judge,
+                # roles rotate across providers with failover.
+                r = debate.run_stage(name, task, context)
+                if not r.get("output"):
+                    results.append({"stage":name,"status":"all_providers_failed",
+                                    "errors":r.get("errors",[]),"mode":r.get("mode")})
+                    break
+                final = r["output"]
+                entry = {"stage":name,"status":"done","mode":r["mode"],
+                         "draft_by":r.get("draft_by"),"critique_by":r.get("critique_by"),
+                         "verify_by":r.get("verify_by"),"judge_by":r.get("judge_by"),
+                         "output":final}
+            else:
+                # Single AI: draft + self-critique, labelled honestly.
+                draft = ai(MASTER_RULES, f"Instruction: {context}\nStage: {name}. {task}")
+                if not draft["text"]:
+                    results.append({"stage":name,"status":"all_providers_failed",
+                                    "errors":draft.get("errors",[]),"mode":"single"})
+                    break
+                critique = ai(MASTER_RULES,
+                    f"Critique and improve this {name} output. Fix weak parts, keep best:\n{draft['text']}",
+                    exclude=(draft["provider"],))
+                final = critique["text"] or draft["text"]
+                entry = {"stage":name,"status":"done","mode":"single",
+                         "draft_by":draft["provider"],
+                         "critique_by":critique["provider"],"output":final}
             try:
                 (folder/"script"/f"{name}.md").write_text(final, encoding="utf-8")
             except OSError:
                 pass  # read-only/ephemeral FS must not kill the run
-            results.append({"stage":name,"status":"done","draft_by":draft["provider"],
-                            "critique_by":critique["provider"],"output":final})
+            results.append(entry)
             context += f"\n\n[{name}]\n{final[:2000]}"
+        # Packaging stage also makes caption + thumbnail PNG + manifest
+        if "packaging" in chain:
+            try:
+                make_packaging(folder)
+            except Exception:
+                pass  # packaging files must not kill the run; endpoint can retry
         state.update(last_stage="awaiting_final_ok", last_run=datetime.now(TZ).isoformat())
         state["history"] = (state["history"] + [
             {"instruction":instruction[:200],"project":folder.name,"at":state["last_run"]}])[-20:]
         return {"status":"awaiting_final_ok","project":folder.name,"stages":results,
-                "meta":meta,
+                "meta":meta,"ai_mode":ai_mode(),
                 "note":"Final OK ছাড়া কিছু পোস্ট হবে না।"}
     except Exception:
         state["last_stage"] = "error"
@@ -221,6 +329,71 @@ def scheduler():
         except Exception:
             pass  # scheduler must never die
         time.sleep(20)
+
+# ---------- Packaging / publish (honest, Final OK gate) ----------
+def _first_title(folder):
+    f = folder / "script" / "packaging.md"
+    if f.is_file():
+        for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+            t = re.sub(r"[*_`#>|\[\]]", "", line).strip(" -0123456789.)")
+            t = re.sub(r"^(title|টাইটেল|thumbnail|থাম্বনেইল)\s*[:：]\s*", "", t, flags=re.I)
+            if len(t) >= 8:
+                return t[:100]
+    script, meta = _project_script_meta(folder)
+    return (meta.get("instruction") or "ফ্রি AI টুল বাংলা টিউটোরিয়াল")[:100]
+
+def make_packaging(folder):
+    """Caption + thumbnail PNG + manifest.json in the project.
+    Manifest status follows decision.json; publish gate re-checks it."""
+    script, meta = _project_script_meta(folder)
+    title = _first_title(folder)
+    summary = re.sub(r"\s+", " ", re.sub(r"[*_`#>|\[\]]", "", script))[:300]
+    caption = publish_youtube.build_caption(title, summary or title)
+    thumb = folder / "thumbnail" / "thumbnail.png"
+    thumb_text = " ".join(title.split()[:4])
+    publish_youtube.make_thumbnail(
+        {"thumbnail_text": thumb_text, "badge": "FREE"}, thumb)
+    decision = None
+    try:
+        d = json.loads((folder / "decision.json").read_text(encoding="utf-8"))
+        if d.get("decision") in ("approved", "rejected"):
+            decision = d["decision"]
+    except Exception:
+        pass
+    manifest = {
+        "video_short": "video/video.mp4" if (folder / "video" / "video.mp4").is_file() else "",
+        "video_long": "",
+        "title": caption["title"], "description": caption["description"],
+        "tags": caption["tags"], "thumbnail": "thumbnail/thumbnail.png",
+        "script": "script/script_debate.md",
+        "publish_time": publish_youtube.next_slot("short").isoformat(),
+        "status": "approved" if decision == "approved" else "waiting_ok",
+        "note": "Long video এখনো app বানায় না — শুধু Short আছে, ভুয়া long দেখানো হয় না।",
+    }
+    (folder / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+    (folder / "thumbnail" / "caption.json").write_text(
+        json.dumps(caption, ensure_ascii=False, indent=1), encoding="utf-8")
+    return {"caption": caption, "thumbnail_ready": thumb.is_file(),
+            "manifest": manifest, **publish_youtube.yt_status()}
+
+def packaging_status(folder):
+    caption = None
+    try:
+        caption = json.loads((folder / "thumbnail" / "caption.json")
+                             .read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    manifest_status = None
+    try:
+        manifest_status = json.loads((folder / "manifest.json")
+                                     .read_text(encoding="utf-8")).get("status")
+    except Exception:
+        pass
+    return {"caption": caption,
+            "thumbnail_ready": (folder / "thumbnail" / "thumbnail.png").is_file(),
+            "manifest_status": manifest_status,
+            "publish": publish_youtube.yt_status()}
 
 # ---------- Remotion (GitHub Actions free render) ----------
 GH_REPO = os.getenv("GITHUB_REPO", "tahotest1-dot/master-agent-app").strip()
@@ -392,12 +565,31 @@ def project_detail(name):
     return {"project":folder.name,"stages":stages,"decision":decision,"meta":meta,
             "video":video_render.get_status(folder),
             "remotion":remotion_status(folder),
+            "packaging":packaging_status(folder),
             "status":decision["decision"] if decision else "awaiting_final_ok"}
 
 def owner_ok(headers):
     token = os.getenv("OWNER_TOKEN","").strip()
     if not token: return True  # lock not configured yet (dashboard warns)
     return hmac.compare_digest(headers.get("X-Owner-Token",""), token)
+
+def require(headers, permission):
+    """authorize() on POSTs. Open only when neither owner token nor
+    Google OAuth is configured (legacy lock-off state, UI warns).
+    Otherwise session cookie (owner/member) or owner-token fallback."""
+    if not os.getenv("OWNER_TOKEN","").strip() and not auth_google.oauth_configured():
+        return True, {"email": "open-no-lock", "name": "Lock বন্ধ"}
+    members = auth_google.load_members(str(MEMBERS_FILE))
+    return auth_google.authorize(headers, permission, members)
+
+def auth_status():
+    return {"oauth_configured": auth_google.oauth_configured(),
+            "owner_emails_set": bool(auth_google.owner_emails()),
+            "owner_token_fallback": bool(os.getenv("OWNER_TOKEN","").strip()),
+            "note": ("Google login চালু আছে।" if auth_google.oauth_configured()
+                     else "🔒 Google login এখনো connect হয়নি — owner token দিয়ে কাজ চলবে। "
+                          "চালু করতে Render Environment-এ GOOGLE_CLIENT_ID, "
+                          "GOOGLE_CLIENT_SECRET, OWNER_EMAILS, SESSION_SECRET বসাতে হবে।")}
 
 class H(BaseHTTPRequestHandler):
     server_version = "MasterAgent/2.0"
@@ -429,6 +621,29 @@ class H(BaseHTTPRequestHandler):
     def not_found(self, head=False):
         self.send_json({"error":"পাওয়া যায়নি (not found)"}, 404, head=head)
 
+    def send_html(self, text, code=200, head=False, extra=None):
+        self.send_bytes(text.encode(), "text/html; charset=utf-8", code,
+                        head=head, extra=extra)
+
+    def redirect(self, location, extra=None):
+        try:
+            self._headers(302, "text/html; charset=utf-8", 0,
+                          extra={"Location": location, **(extra or {})})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def identity(self):
+        members = auth_google.load_members(str(MEMBERS_FILE))
+        allowed, who = auth_google.authorize(self.headers, "view_projects", members)
+        if not who:
+            return {"logged_in": False, "role": "guest", "permissions": []}
+        email = who.get("email", "")
+        role = "owner" if email == "owner-token" else auth_google.role_of(email, members)
+        perms = [perm for perm in auth_google.PERMISSIONS
+                 if role == "owner" or auth_google.can(email, perm, members)]
+        return {"logged_in": True, "email": email, "name": who.get("name", ""),
+                "role": role, "permissions": perms}
+
     def do_GET(self, head=False):
         path = unquote(urlparse(self.path).path)
         try:
@@ -456,8 +671,94 @@ class H(BaseHTTPRequestHandler):
                     "owner_lock": bool(os.getenv("OWNER_TOKEN","").strip()),
                     "stage":state["last_stage"],"last_run":state["last_run"],
                     "schedule":s,"next_daily_run":next_run(s),
+                    "ai_mode":ai_mode(),
+                    "auth":auth_status(),
+                    "voice":voice_chain.voice_status(),
+                    "publish":publish_youtube.yt_status(),
+                    "topics":{"status":load_topics().get("status"),
+                              "chosen":(load_topics().get("chosen") or {}).get("topic")},
                     "remotion":remotion_status(),
                     "projects":sorted(d.name for d in PROJECTS.iterdir() if d.is_dir())}, head=head)
+            elif path == "/topics":
+                self.send_json(load_topics(), head=head)
+            elif path == "/auth/me":
+                self.send_json({**auth_status(), "identity": self.identity()}, head=head)
+            elif path == "/auth/login":
+                if not auth_google.oauth_configured():
+                    self.send_html("<h2>🔒 Google login এখনো connect হয়নি</h2>"
+                        "<p>Owner token দিয়ে কাজ চলবে। Google login চালু করতে "
+                        "Render Environment-এ GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, "
+                        "OWNER_EMAILS, SESSION_SECRET বসাতে হবে।</p>"
+                        "<p><a href='/'>← Dashboard-এ ফিরে যাও</a></p>", 409, head=head)
+                else:
+                    url, st = auth_google.login_url()
+                    self.redirect(url, {"Set-Cookie":
+                        f"ma_oauth_state={st}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax"})
+            elif path == "/auth/callback":
+                q = parse_qs(urlparse(self.path).query)
+                code = (q.get("code") or [""])[0]
+                st = (q.get("state") or [""])[0]
+                cookie_state = ""
+                for part in self.headers.get("Cookie", "").split(";"):
+                    if part.strip().startswith("ma_oauth_state="):
+                        cookie_state = part.strip()[len("ma_oauth_state="):]
+                claims = None
+                if code and st and cookie_state and hmac.compare_digest(st, cookie_state):
+                    try:
+                        tokens = auth_google.exchange_code(code)
+                        claims = auth_google.verify_id_token(tokens.get("id_token", ""))
+                    except Exception:
+                        claims = None
+                if not claims or not claims.get("email"):
+                    self.send_html("<h2>⚠️ Google login হয়নি</h2><p>আবার চেষ্টা করো।</p>"
+                        "<p><a href='/'>← Dashboard</a></p>", 400, head=head)
+                else:
+                    sess = auth_google.make_session(claims["email"],
+                                                    claims.get("name", ""))
+                    self.redirect("/", {"Set-Cookie": auth_google.session_cookie(sess)})
+            elif path == "/auth/logout":
+                self.redirect("/", {"Set-Cookie":
+                    "ma_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"})
+            elif path == "/owner":
+                ident = self.identity()
+                if not auth_google.oauth_configured():
+                    body = ("<h2>👑 Owner page</h2><p>🔒 Google login এখনো connect হয়নি — "
+                            "তাই owner Gmail দিয়ে চেনা যাচ্ছে না। এখন owner token-ই "
+                            "একমাত্র চাবি। চালু করতে Render Environment-এ "
+                            "GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, OWNER_EMAILS, "
+                            "SESSION_SECRET বসাও।</p>")
+                    code = 200
+                elif ident.get("role") != "owner":
+                    body = ("<h2>👑 Owner page</h2><p>⛔ এই পেজ শুধু owner-এর জন্য। "
+                            "Owner Gmail দিয়ে <a href='/auth/login'>Google login</a> করো।</p>")
+                    code = 403
+                else:
+                    members = auth_google.load_members(str(MEMBERS_FILE))
+                    rows = "".join(
+                        f"<li>{html_lib.escape(e)} — "
+                        f"{html_lib.escape(', '.join(v.get('permissions', [])))}</li>"
+                        for e, v in members.items()) or "<li>এখনো কোনো member নেই</li>"
+                    keys = "".join(f"<li>{p['name']}: {'✅' if key_of(p) else '❌'}</li>"
+                                   for p in PROVIDERS)
+                    body = (f"<h2>👑 Owner page</h2>"
+                            f"<p>Login: <b>{html_lib.escape(ident['email'])}</b> (owner)</p>"
+                            f"<h3>Member permission</h3><ul>{rows}</ul>"
+                            "<p>Member যোগ/বাদ dashboard থেকে owner token/session দিয়ে হয় "
+                            "(POST /owner/members)। ⚠️ Render free-তে members.json "
+                            "redeploy-এ মুছে যেতে পারে; owner env-এ থাকে বলে lock-out হবে না।</p>"
+                            f"<h3>API key</h3><ul>{keys}</ul>"
+                            f"<p>{html_lib.escape(ai_mode()['note'])}</p>")
+                    code = 200
+                self.send_html("<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    "<body style='font-family:sans-serif;background:#0f1220;color:#eee;"
+                    "max-width:700px;margin:auto;padding:16px;line-height:1.55'>"
+                    + body + "<p><a href='/' style='color:#ffb300'>← Dashboard</a></p></body>",
+                    code, head=head)
+            elif re.fullmatch(r"/projects/([^/]+)/thumbnail\.png", path):
+                folder = project_folder(path.split("/")[2])
+                f = folder / "thumbnail" / "thumbnail.png" if folder else None
+                if f is None or not f.is_file(): return self.not_found(head)
+                self.send_bytes(f.read_bytes(), "image/png", head=head)
             elif path == "/settings":
                 s = load_settings()
                 self.send_json({"schedule":s,"next_daily_run":next_run(s)}, head=head)
@@ -533,11 +834,20 @@ class H(BaseHTTPRequestHandler):
         video_match = re.fullmatch(r"/projects/([^/]+)/video", path)
         scene_match = re.fullmatch(r"/projects/([^/]+)/remotion/scene", path)
         remotion_match = re.fullmatch(r"/projects/([^/]+)/remotion/render", path)
-        if (path not in ("/master","/settings") and not decision_match
-                and not video_match and not scene_match and not remotion_match):
+        packaging_match = re.fullmatch(r"/projects/([^/]+)/packaging", path)
+        publish_match = re.fullmatch(r"/projects/([^/]+)/publish", path)
+        if (path not in ("/master","/settings","/topics/refresh","/owner/members")
+                and not decision_match and not video_match and not scene_match
+                and not remotion_match and not packaging_match and not publish_match):
             return self.not_found()
-        if not owner_ok(self.headers):
-            return self.send_json({"error":"Owner permission লাগবে। সঠিক owner token দাও।"}, 403)
+        permission = ("final_ok" if decision_match or publish_match else
+                      "change_schedule" if path == "/settings" else
+                      "manage_members" if path == "/owner/members" else
+                      "run_workflow")
+        allowed, _who = require(self.headers, permission)
+        if not allowed:
+            return self.send_json({"error":"Owner permission লাগবে। Google login (owner/member) "
+                                           "অথবা সঠিক owner token দাও।"}, 403)
         payload = self.read_payload()
         if payload is None:
             return self.send_json({"error":"ভুল ডেটা পাঠানো হয়েছে। আবার চেষ্টা করো।"}, 400)
@@ -562,6 +872,15 @@ class H(BaseHTTPRequestHandler):
                         json.dumps(record, ensure_ascii=False), encoding="utf-8")
                 except OSError:
                     return self.send_json({"error":"সিদ্ধান্ত সেভ করা যায়নি, আবার চেষ্টা করো"}, 500)
+                try:  # keep manifest gate in sync with Final OK decision
+                    mf = folder / "manifest.json"
+                    if mf.is_file():
+                        man = json.loads(mf.read_text(encoding="utf-8"))
+                        man["status"] = "approved" if decision == "approved" else "waiting_ok"
+                        mf.write_text(json.dumps(man, ensure_ascii=False, indent=1),
+                                      encoding="utf-8")
+                except Exception:
+                    pass
                 state["last_stage"] = "approved" if decision == "approved" else "rejected"
                 self.send_json({"ok":True,"project":folder.name,**record,
                     "note":("✅ Final OK সেভ হয়েছে। পরের ধাপের জন্য তৈরি — তবে এখনো কোথাও পোস্ট হয়নি।"
@@ -611,6 +930,66 @@ class H(BaseHTTPRequestHandler):
                 code, result = trigger_remotion_render(
                     folder, comp if comp in ("Short", "Long") else "Short")
                 self.send_json(result, code)
+            elif path == "/topics/refresh":
+                self.send_json(refresh_topics())
+            elif path == "/owner/members":
+                members = auth_google.load_members(str(MEMBERS_FILE))
+                email = str(payload.get("email") or "").strip().lower()
+                if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+                    return self.send_json({"error":"ঠিক Gmail/email দাও"}, 400)
+                if payload.get("action") == "remove":
+                    members.pop(email, None)
+                else:
+                    perms = [x for x in payload.get("permissions", [])
+                             if x in auth_google.PERMISSIONS]
+                    members[email] = {"permissions": perms}
+                try:
+                    auth_google.save_members(members, str(MEMBERS_FILE))
+                except OSError:
+                    return self.send_json({"error":"Member সেভ করা যায়নি, আবার চেষ্টা করো"}, 500)
+                self.send_json({"ok": True, "members": members,
+                    "note": "⚠️ Render free-তে redeploy হলে member list মুছে যেতে পারে।"})
+            elif packaging_match:
+                folder = project_folder(packaging_match.group(1))
+                if folder is None: return self.not_found()
+                try:
+                    result = make_packaging(folder)
+                except Exception as e:
+                    return self.send_json({"error": f"Packaging হয়নি: {type(e).__name__}"}, 500)
+                self.send_json({"ok": True, **result,
+                    "message": "✅ Caption + thumbnail তৈরি হয়েছে। পোস্ট হয়নি — Final OK লাগবে।"})
+            elif publish_match:
+                folder = project_folder(publish_match.group(1))
+                if folder is None: return self.not_found()
+                try:
+                    make_packaging(folder)
+                except Exception:
+                    pass
+                detail = project_detail(folder.name)
+                approved = detail and detail.get("status") == "approved"
+                yt = publish_youtube.yt_status()
+                if not approved:
+                    return self.send_json({"ok": False, "status": "waiting_final_ok",
+                        "publish": yt,
+                        "error": "⛔ Final OK ছাড়া পোস্ট হবে না — আগে প্রজেক্টে ✅ Final OK দাও।"}, 409)
+                if not yt["youtube_connected"]:
+                    return self.send_json({"ok": False, "status": "youtube_not_connected",
+                        "publish": yt,
+                        "error": "🔒 YouTube OAuth connect হয়নি (env বাকি: " +
+                                 ", ".join(yt["missing_env"]) +
+                                 ") — Final OK থাকলেও এখন পোস্ট হয়নি।"}, 409)
+                try:
+                    client = publish_youtube.RealYouTubeClient()
+                    result = publish_youtube.publish(folder, client=client)
+                except publish_youtube.NotConnected as e:
+                    return self.send_json({"ok": False, "status": "youtube_not_connected",
+                                           "error": "🔒 " + str(e)}, 409)
+                if not result.get("ok"):
+                    return self.send_json({"ok": False, "status": "gate_failed",
+                        "checks": result.get("checks", {}),
+                        "error": "⛔ Publish gate-এ আটকেছে — কোনটা NO দেখো।"}, 409)
+                self.send_json({"ok": True, **result,
+                    "message": "✅ YouTube-এ scheduled হয়েছে।"})
             else:  # /settings
                 s = load_settings()
                 if "schedule_time" in payload:

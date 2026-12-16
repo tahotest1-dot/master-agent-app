@@ -62,7 +62,14 @@ select{background:#fff;color:#111;border-radius:8px;padding:9px;box-sizing:borde
 <li>ভিডিও বানানো মানেই পোস্ট না। <b>Final OK</b> ছাড়া কিছুই পোস্ট হবে না।</li>
 </ol></div>
 
-<div class="card"><h3>API Key স্ট্যাটাস</h3><div id="keys">লোড হচ্ছে…</div><p id="stage"></p></div>
+<div class="card"><h3>🔐 Login / Owner</h3><div id="authBox">লোড হচ্ছে…</div></div>
+
+<div class="card"><h3>API Key স্ট্যাটাস</h3><div id="keys">লোড হচ্ছে…</div><p id="aiMode"></p><p id="voiceNote"></p><p id="stage"></p></div>
+
+<div class="card"><h3>🔍 Trending টপিক (প্রমাণসহ স্কোর)</h3>
+<p><small>Google Trends (BD) + YouTube search থেকে signal এনে AI টপিক সাজায়, code স্কোর দেয় (৩০-এর মধ্যে, প্রমাণ ছাড়া ২০+ পাবে না)। Facebook Reels-এর free API নেই — ওটা manual, ভুয়া দেখানো হয় না।</small></p>
+<button onclick="refreshTopics()">🔍 টপিক খোঁজো (owner)</button>
+<div id="topicsBox">লোড হচ্ছে…</div></div>
 
 
 <div class="card"><h3>🔀 Automation Workflow — Trigger + Node</h3>
@@ -137,6 +144,12 @@ async function load(){
    ? '<span class="ok">🔒 Owner lock চালু আছে</span> — token ছাড়া কেউ কাজ চালাতে পারবে না।'
    : '<span class="warn">⚠️ Owner lock এখনো চালু নেই</span> — লিংক জানলেই যে কেউ কাজ চালাতে পারবে। Muse-কে বললে hosting settings-এ OWNER_TOKEN বসিয়ে lock চালু করে দেবে।';
   $('stage').textContent='ধাপ: '+s.stage+' | পরের অটো রান: '+(s.next_daily_run||'বন্ধ আছে');
+  if(s.ai_mode)$('aiMode').textContent=s.ai_mode.note;
+  if(s.voice)$('voiceNote').textContent=s.voice.note+
+   ' Clone: '+(s.voice.clone_configured?'✅ যুক্ত':'❌ যুক্ত নয়')+
+   ' | Gemini TTS key: '+(s.voice.gemini_tts_key?'✅ আছে':'❌ নেই')+
+   ' | Azure: '+(s.voice.azure_configured?'✅':'❌')+' | Google free: ✅';
+  renderAuth(s.auth); loadTopics();
   if(s.schedule){$('schedTime').value=s.schedule.schedule_time;$('schedOn').checked=!!s.schedule.schedule_enabled;
    if(s.schedule.trigger_type){triggerType=s.schedule.trigger_type;paintTrigger();}
    if(Array.isArray(s.schedule.workflow_nodes)&&s.schedule.workflow_nodes.length){
@@ -147,6 +160,64 @@ async function load(){
   if(s.projects.length){s.projects.forEach(n=>{const b=document.createElement('button');b.className='proj';b.textContent='📁 '+n+'  ›  খুলতে চাপ দাও';b.onclick=()=>openProject(n);$('projects').appendChild(b);});}
   else $('projects').textContent='এখনো কোনো প্রজেক্ট নেই।';
  }catch(e){$('keys').textContent='স্ট্যাটাস লোড হয়নি — ইন্টারনেট/সার্ভার চেক করে পেজটা আবার খোলো।';}
+}
+
+async function renderAuth(auth){
+ const box=$('authBox'); box.textContent='';
+ let ident={logged_in:false,role:'guest'};
+ try{const me=await(await fetch('/auth/me')).json(); ident=me.identity||ident; auth=me;}catch(e){}
+ const p=document.createElement('p');
+ if(ident.logged_in&&ident.email!=='owner-token'){
+  p.textContent='✅ Login করা আছো: '+ident.email+' ('+ident.role+')';
+  box.appendChild(p);
+  const lo=document.createElement('button');lo.textContent='Logout';
+  lo.onclick=()=>{location.href='/auth/logout';};box.appendChild(lo);
+ }else if(auth&&auth.oauth_configured){
+  p.textContent='Google দিয়ে login করো — owner Gmail হলে পুরো নিয়ন্ত্রণ, member হলে owner-এর দেওয়া permission।';
+  box.appendChild(p);
+  const b=document.createElement('button');b.textContent='🔐 Google দিয়ে Login';
+  b.onclick=()=>{location.href='/auth/login';};box.appendChild(b);
+ }else{
+  p.innerHTML='🔒 <b>Google login এখনো connect হয়নি</b> — এখন owner token দিয়ে কাজ চলবে (নিচের ঘরে বসাও)। Login চালু করতে hosting settings-এ Google OAuth বসাতে হবে (Muse করবে, তোমার approval লাগবে)।';
+  box.appendChild(p);
+  const b=document.createElement('button');b.textContent='🔐 Google Login (connect হয়নি)';
+  b.disabled=true;box.appendChild(b);
+ }
+ const a=document.createElement('a');a.href='/owner';
+ const ob=document.createElement('button');ob.textContent='👑 Owner page';a.appendChild(ob);
+ box.appendChild(a);
+}
+function renderTopics(d){
+ const box=$('topicsBox'); box.textContent='';
+ if(!d){box.textContent='টপিক লোড হয়নি।';return;}
+ const p=document.createElement('p');
+ p.textContent=(d.note||'')+(d.at?' (শেষ খোঁজা: '+d.at+')':'');
+ box.appendChild(p);
+ if(d.signals){const q=document.createElement('p');
+  q.innerHTML='<small>Signal: Google Trends '+(d.signals.trends||0)+' | YouTube '+(d.signals.youtube||0)+' | Channel '+(d.signals.channels||0)+'</small>';
+  box.appendChild(q);}
+ (d.signal_errors||[]).forEach(e=>{const q=document.createElement('p');q.className='warn';
+  q.textContent='⚠️ Signal আসেনি: '+e;box.appendChild(q);});
+ (d.ranked||[]).slice(0,10).forEach(c=>{
+  const div=document.createElement('div');div.className='stageBox';
+  div.textContent=(c.verdict==='make_now'?'✅ ':c.verdict==='queue'?'⏳ ':'❌ ')+
+   c.topic+' — স্কোর '+c.total+'/30 ('+c.verdict+')'+
+   ((c.reasons&&c.reasons.length)?' | '+c.reasons.join(', '):'');
+  box.appendChild(div);});
+}
+async function loadTopics(){
+ try{renderTopics(await(await fetch('/topics')).json());}
+ catch(e){$('topicsBox').textContent='টপিক লোড হয়নি — আবার চেষ্টা করো।';}
+}
+async function refreshTopics(){
+ $('topicsBox').textContent='🔍 Trending signal আনা হচ্ছে… একটু সময় লাগতে পারে।';
+ try{
+  const r=await fetch('/topics/refresh',{method:'POST',
+   headers:{'Content-Type':'application/json',...authHeaders()},body:'{}'});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){$('topicsBox').textContent='⚠️ '+(d.error||'টপিক খোঁজা হয়নি। সঠিক owner token বসাও।');return;}
+  renderTopics(d);
+ }catch(e){$('topicsBox').textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — আবার চেষ্টা করো।';}
 }
 
 // ---------- n8n-like workflow ----------
@@ -274,9 +345,11 @@ function showNode(id){
  const p=document.createElement('p');p.textContent=n.desc;box.appendChild(p);
  let out=stageText(id);
  if(id==='voice'&&projectData&&projectData.video){
-  out=projectData.video.voice_ok===true?'✅ বাংলা voice তৈরি হয়েছে।':
-      projectData.video.voice_ok===false?'⚠️ Voice হয়নি (free TTS কাজ করেনি) — ভিডিওতে শুধু হালকা সুর আছে।':
-      'ভিডিও বানালে voice তৈরি হবে।';
+  const v=projectData.video;
+  out=v.voice_ok===true?('✅ Voice তৈরি — '+(v.clone_used?'তোমার cloned voice (hook/CTA)':'TTS voice (cloned নয়)')+
+      ((v.voice_providers&&v.voice_providers.length)?' | চলেছে: '+v.voice_providers.join(', '):'')):
+      v.voice_ok===false?'⚠️ সব voice provider ব্যর্থ — ভিডিওতে শুধু হালকা সুর আছে।':
+      'ভিডিও বানালে voice chain (clone→Gemini→Azure→Google) চলবে।';
  }
  if(id==='video'&&projectData&&projectData.video){
   const v=projectData.video;
@@ -394,6 +467,8 @@ async function openProject(name){
   box.appendChild(vbox); renderVideoBox(d.video||{state:'none'}); if(d.video&&d.video.state==='rendering')pollVideo();
   const rbox=document.createElement('div');rbox.className='stageBox';rbox.id='remotionBox';
   box.appendChild(rbox); renderRemotionBox(d.remotion||{});
+  const pbox=document.createElement('div');pbox.className='stageBox';pbox.id='packBox';
+  box.appendChild(pbox); renderPackBox(d.packaging||{});
   const btns=document.createElement('div');btns.className='decisionBtns';
   const ok=document.createElement('button');ok.textContent='✅ Final OK';ok.onclick=()=>decide('approved');
   const no=document.createElement('button');no.className='reject';no.textContent='❌ Reject';no.onclick=()=>decide('rejected');
@@ -411,7 +486,11 @@ function renderVideoBox(v){
   p.textContent='✅ ভিডিও তৈরি হয়েছে'+(v.duration_sec?' ('+v.duration_sec+' সেকেন্ড)':'');
   box.appendChild(p);
   if(v.voice_ok===false){const w=document.createElement('p');w.className='warn';
-   w.textContent='⚠️ Voice হয়নি (free TTS কাজ করেনি) — ভিডিওতে শুধু হালকা সুর আছে।';box.appendChild(w);}
+   w.textContent='⚠️ সব voice provider ব্যর্থ — ভিডিওতে শুধু হালকা সুর আছে।';box.appendChild(w);}
+  else if(v.voice_providers&&v.voice_providers.length){const w=document.createElement('p');
+   w.textContent='🎙️ Voice: '+v.voice_providers.join(', ')+
+    (v.clone_used?' — তোমার cloned voice (hook/CTA) ব্যবহার হয়েছে।':' — এটা cloned voice নয়, TTS।');
+   box.appendChild(w);}
   const vid=document.createElement('video');vid.controls=true;vid.playsInline=true;
   vid.src='/projects/'+encodeURIComponent(currentProject)+'/video.mp4?t='+Date.now();
   box.appendChild(vid);
@@ -528,6 +607,58 @@ async function renderRemotion(){
   if(m2)m2.textContent=(r.ok?'✅ ':'⚠️ ')+(d.message||d.error||'');
  }catch(e){if(msg)msg.textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — আবার চেষ্টা করো।';}
 }
+function renderPackBox(pk){
+ const box=$('packBox'); if(!box)return; box.textContent='';
+ const t=document.createElement('h4');t.textContent='📦 Caption / Thumbnail / পোস্ট';box.appendChild(t);
+ if(pk.thumbnail_ready){
+  const img=document.createElement('img');
+  img.src='/projects/'+encodeURIComponent(currentProject)+'/thumbnail.png?t='+Date.now();
+  img.style.cssText='width:100%;max-width:420px;border-radius:12px;display:block;margin:8px auto';
+  img.alt='Thumbnail';box.appendChild(img);
+ }
+ if(pk.caption){
+  const pre=document.createElement('pre');
+  pre.textContent='📌 '+pk.caption.title+'\n\n'+pk.caption.description+
+   '\n\nTags: '+(pk.caption.tags||[]).join(', ');
+  box.appendChild(pre);
+ }else{
+  const p=document.createElement('p');
+  p.innerHTML='<small>Caption + thumbnail ছবি এখনো তৈরি হয়নি।</small>';box.appendChild(p);
+ }
+ const b1=document.createElement('button');
+ b1.textContent=pk.caption?'🔄 আবার Caption + Thumbnail বানাও':'📦 Caption + Thumbnail বানাও';
+ b1.onclick=makePackaging;box.appendChild(b1);
+ const pub=pk.publish||{};
+ const b2=document.createElement('button');
+ b2.textContent=pub.youtube_connected?'🚀 YouTube-এ পোস্ট করো (Final OK লাগবে)':'🔒 YouTube পোস্ট (connect হয়নি)';
+ b2.onclick=publishProject;box.appendChild(b2);
+ const note=document.createElement('p');note.className=pub.youtube_connected?'':'warn';
+ note.textContent=pub.note||'Final OK ছাড়া কিছু পোস্ট হবে না।';
+ box.appendChild(note);
+ const msg=document.createElement('pre');msg.id='packMsg';box.appendChild(msg);
+}
+async function makePackaging(){
+ if(!currentProject)return;
+ const msg=$('packMsg'); if(msg)msg.textContent='Caption + thumbnail বানানো হচ্ছে…';
+ try{
+  const r=await fetch('/projects/'+encodeURIComponent(currentProject)+'/packaging',
+   {method:'POST',headers:{'Content-Type':'application/json',...authHeaders()},body:'{}'});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){if(msg)msg.textContent='⚠️ '+(d.error||'Packaging হয়নি। সঠিক owner token বসাও।');return;}
+  await openProject(currentProject);
+  const m2=$('packMsg'); if(m2)m2.textContent=d.message||'✅ তৈরি।';
+ }catch(e){if(msg)msg.textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — আবার চেষ্টা করো।';}
+}
+async function publishProject(){
+ if(!currentProject)return;
+ const msg=$('packMsg'); if(msg)msg.textContent='Publish gate যাচাই হচ্ছে…';
+ try{
+  const r=await fetch('/projects/'+encodeURIComponent(currentProject)+'/publish',
+   {method:'POST',headers:{'Content-Type':'application/json',...authHeaders()},body:'{}'});
+  const d=await r.json().catch(()=>({}));
+  if(msg)msg.textContent=(r.ok?'✅ ':'⚠️ ')+(d.message||d.error||'পোস্ট হয়নি।');
+ }catch(e){if(msg)msg.textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — আবার চেষ্টা করো।';}
+}
 async function decide(decision){
  if(!currentProject)return;
  const msg=$('decisionMsg'); if(msg)msg.textContent='সেভ হচ্ছে…';
@@ -553,7 +684,8 @@ async function run(){
   if(!r.ok){out.textContent='⚠️ '+(d.error||'সমস্যা হয়েছে, আবার চেষ্টা করো।');}
   else if(d.message){out.textContent=d.message;}
   else{
-   let txt='✅ প্রজেক্ট তৈরি: '+(d.project||'')+'\n'+(d.note||'')+'\n';
+   let txt='✅ প্রজেক্ট তৈরি: '+(d.project||'')+'\n'+(d.note||'')+'\n'+
+    ((d.ai_mode&&d.ai_mode.note)?d.ai_mode.note+'\n':'');
    (d.stages||[]).forEach(st=>{txt+='\n--- '+st.stage+' ('+(st.draft_by||'')+(st.critique_by?' → যাচাই: '+st.critique_by:'')+') ---\n'+(st.output||JSON.stringify(st.errors||st.status));});
    out.textContent=txt;
   }
