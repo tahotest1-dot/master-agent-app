@@ -12,12 +12,13 @@ jobs:
         run: |
           set -e
           unzip -o master-agent-app-remotion.zip
-          ls -la
           ls -la master-agent-app
           cp -a master-agent-app/. .
-          rm -rf master-agent-app master-agent-app-remotion.zip .github/workflows/extract-remotion.yml
-          ls -la .github/workflows/
           test -f .github/workflows/render-video.yml
+          cp .github/workflows/render-video.yml render-video-workflow.txt
+          rm .github/workflows/render-video.yml
+          rm -rf master-agent-app master-agent-app-remotion.zip
+          ls -la .github/workflows/
       - name: Commit extracted files
         run: |
           git config user.name "github-actions[bot]"
