@@ -4,3 +4,5 @@ projects/*
 !projects/.gitkeep
 settings.json
 settings.tmp
+provider_keys.json
+provider_keys.tmp

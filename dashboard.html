@@ -28,13 +28,18 @@ video{width:100%;max-width:340px;border-radius:12px;display:block;margin:10px au
 .optBtn:disabled{opacity:.5;cursor:not-allowed}
 .paletteBtn{background:#232a4d;color:#eee;margin:4px 4px 4px 0;padding:9px 12px}
 .smallBtn{padding:7px 10px;margin:4px 6px 4px 0}
+.provCard{background:#232a4d;border:2px solid #3a4370;border-radius:12px;padding:12px;margin:8px 0}
+.provCard.dragging{opacity:.6;border-color:#ffb300}
+.dragHandle{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;font-size:20px;padding:4px 10px;background:#12172e;border-radius:8px;display:inline-block}
+.secHandle{float:right}
+.card.dragging{opacity:.6;outline:2px dashed #ffb300}
 .chip{display:inline-block;background:#232a4d;border:1px solid #ffb300;color:#ffd54f;border-radius:999px;padding:3px 10px;margin:2px 4px 2px 0}
 select{background:#fff;color:#111;border-radius:8px;padding:9px;box-sizing:border-box;margin:6px 0}
 </style></head>
 <body><h2>🤖 Tahsan Master Agent</h2>
 <button id="installBtn" style="display:none">📱 ফোনে অ্যাপ ইনস্টল করো</button>
 
-<div class="card"><h3>📖 গাইড — কে কী করতে পারবে</h3>
+<div class="card" data-sec="guide"><h3>📖 গাইড — কে কী করতে পারবে</h3>
 <p><b>👑 Owner (Tahsan):</b> পুরো নিয়ন্ত্রণ তোমার হাতে — মাস্টারকে কাজ দেওয়া, সময় (schedule) বদলানো, কাকে permission দেবে সেটা ঠিক করা, আর <b>Final OK</b> দেওয়া। Final OK ছাড়া কিছুই পোস্ট হবে না।</p>
 <p><b>👤 সাধারণ user:</b> লিংক দিয়ে ঢুকে পেজটা দেখতে পারবে। কিন্তু কাজ চালানো / সেটিংস বদলানো যাবে শুধু <b>owner permission দিলে</b> — মানে owner token থাকলেই। Token ছাড়া কেউ তোমার API লিমিট খরচ করতে পারবে না (নিচে owner lock চালু থাকলে)।</p>
 <p id="lockNote"></p>
@@ -62,17 +67,17 @@ select{background:#fff;color:#111;border-radius:8px;padding:9px;box-sizing:borde
 <li>ভিডিও বানানো মানেই পোস্ট না। <b>Final OK</b> ছাড়া কিছুই পোস্ট হবে না।</li>
 </ol></div>
 
-<div class="card"><h3>🔐 Login / Owner</h3><div id="authBox">লোড হচ্ছে…</div></div>
+<div class="card" data-sec="login"><h3>🔐 Login / Owner</h3><div id="authBox">লোড হচ্ছে…</div></div>
 
-<div class="card"><h3>API Key স্ট্যাটাস</h3><div id="keys">লোড হচ্ছে…</div><p id="aiMode"></p><p id="voiceNote"></p><p id="stage"></p></div>
+<div class="card" data-sec="api"><h3>🧩 AI গুলো — drag করে বসাও</h3><p><small>Card ধরে টেনে (drag) আগে-পরে সাজাও, অথবা ▲▼ বাটন চাপো। উপরের AI আগে চলবে, ফ্রি লিমিট শেষ হলে নিজে থেকে পরেরটায় যাবে। প্রতিটা card-এ নিজের API key paste করে সেভ করতে পারো (owner token লাগবে)। ⚠️ Server restart/redeploy হলে paste করা key মুছে যেতে পারে — স্থায়ী করতে Render Environment-এ বসাও।</small></p><div id="keys">লোড হচ্ছে…</div><pre id="provOut"></pre><p id="aiMode"></p><p id="voiceNote"></p><p id="stage"></p></div>
 
-<div class="card"><h3>🔍 Trending টপিক (প্রমাণসহ স্কোর)</h3>
+<div class="card" data-sec="trending"><h3>🔍 Trending টপিক (প্রমাণসহ স্কোর)</h3>
 <p><small>Google Trends (BD) + YouTube search থেকে signal এনে AI টপিক সাজায়, code স্কোর দেয় (৩০-এর মধ্যে, প্রমাণ ছাড়া ২০+ পাবে না)। Facebook Reels-এর free API নেই — ওটা manual, ভুয়া দেখানো হয় না।</small></p>
 <button onclick="refreshTopics()">🔍 টপিক খোঁজো (owner)</button>
 <div id="topicsBox">লোড হচ্ছে…</div></div>
 
 
-<div class="card"><h3>🔀 Automation Workflow — Trigger + Node</h3>
+<div class="card" data-sec="workflow"><h3>🔀 Automation Workflow — Trigger + Node</h3>
 <p><small>তোমাকে drag করতে হবে না — Agent নিজেই node গুলো সাজিয়ে একটার পর একটা চালাবে। তুমি শুধু trigger আর ভিডিওর type/emotion বেছে দাও।</small></p>
 <h4>⚡ Trigger — কাজ কখন শুরু হবে?</h4>
 <div class="optRow">
@@ -111,19 +116,19 @@ select{background:#fff;color:#111;border-radius:8px;padding:9px;box-sizing:borde
 <div id="nodeDetail" class="stageBox">কোনো node-এ চাপ দাও — কাজ, ফলাফল, সরানো/আগে-পরে করার বাটন এখানে দেখবে।</div>
 <p><small>সৎ নোট: টপিক/স্ক্রিপ্ট/টাইটেল node সরালে ওই ধাপ চলবে না; Voice node না থাকলে ভিডিওতে voice হবে না; ভিডিও node না থাকলে ভিডিও বানানো হবে না। 🚀 পোস্ট, 📩 Gmail, 💾 Drive node এখনো connect করা হয়নি — ওগুলো শুধু দেখানো, কাজ করে না। Final OK ছাড়া কিছু পোস্ট হবে না।</small></p></div>
 
-<div class="card"><h3>মাস্টারকে বলো</h3>
+<div class="card" data-sec="master"><h3>মাস্টারকে বলো</h3>
 <label><small>Owner token (owner lock চালু থাকলে লাগবে; এই ফোনেই সেভ থাকবে)</small>
 <input id="token" type="password" placeholder="owner token (যদি থাকে)" autocomplete="off"></label>
 <textarea id="ins" placeholder="যেমন: আজকের ট্রেন্ডিং AI টপিকে ভিডিও প্যাকেজ বানাও"></textarea>
 <br><button id="runBtn" onclick="run()">শুরু করো</button><pre id="out"></pre></div>
 
-<div class="card"><h3>⏰ সময় বদলাও</h3>
+<div class="card" data-sec="schedule"><h3>⏰ সময় বদলাও</h3>
 <label><small>প্রতিদিন অটো রানের সময় (বাংলাদেশ সময়)</small>
 <input id="schedTime" type="time" value="09:00"></label>
 <label><input id="schedOn" type="checkbox" checked style="width:auto"> অটো রান চালু</label>
 <br><button onclick="saveSchedule()">সেভ করো</button><pre id="schedOut"></pre></div>
 
-<div class="card"><h3>প্রজেক্ট</h3><p><small>প্রজেক্টে চাপ দিলে টপিক, স্ক্রিপ্ট আর টাইটেল খুলবে। 🎬 ভিডিও বানাও চাপ দিলে ভিডিও তৈরি হবে, 🎞️ Remotion অংশে প্রফেশনাল motion-graphics-এর scene JSON + render পাবে। দেখে Final OK বা Reject দাও।</small></p><div id="projects">লোড হচ্ছে…</div><div id="projectDetail"></div></div>
+<div class="card" data-sec="projects"><h3>প্রজেক্ট</h3><p><small>প্রজেক্টে চাপ দিলে টপিক, স্ক্রিপ্ট আর টাইটেল খুলবে। 🎬 ভিডিও বানাও চাপ দিলে ভিডিও তৈরি হবে, 🎞️ Remotion অংশে প্রফেশনাল motion-graphics-এর scene JSON + render পাবে। দেখে Final OK বা Reject দাও।</small></p><div id="projects">লোড হচ্ছে…</div><div id="projectDetail"></div></div>
 
 <script>
 const $=id=>document.getElementById(id);
@@ -134,12 +139,8 @@ async function load(){
  try{
   const r=await fetch('/status'); if(!r.ok) throw new Error(r.status);
   const s=await r.json();
-  $('keys').textContent='';
-  s.providers.forEach(p=>{const d=document.createElement('div');
-   d.textContent=p.name+': '+(p.key_set?'✅ key আছে':'❌ key নেই');
-   d.className=p.key_set?'ok':'no'; $('keys').appendChild(d);});
-  if(!s.any_key){const d=document.createElement('div');d.className='warn';
-   d.textContent='⚠️ এখনো কোনো key বসানো নেই — key বসালেই কাজ শুরু হবে।';$('keys').appendChild(d);}
+  renderProviders(s.providers||[]);
+  if(s.schedule&&s.schedule.section_order)applySectionOrder(s.schedule.section_order);
   $('lockNote').innerHTML=s.owner_lock
    ? '<span class="ok">🔒 Owner lock চালু আছে</span> — token ছাড়া কেউ কাজ চালাতে পারবে না।'
    : '<span class="warn">⚠️ Owner lock এখনো চালু নেই</span> — লিংক জানলেই যে কেউ কাজ চালাতে পারবে। Muse-কে বললে hosting settings-এ OWNER_TOKEN বসিয়ে lock চালু করে দেবে।';
@@ -161,6 +162,115 @@ async function load(){
   else $('projects').textContent='এখনো কোনো প্রজেক্ট নেই।';
  }catch(e){$('keys').textContent='স্ট্যাটাস লোড হয়নি — ইন্টারনেট/সার্ভার চেক করে পেজটা আবার খোলো।';}
 }
+
+let provOrder=[];
+function renderProviders(list){
+ provOrder=list.map(p=>p.name);
+ const box=$('keys'); box.textContent='';
+ list.forEach((p,i)=>{
+  const card=document.createElement('div');card.className='provCard';card.dataset.name=p.name;
+  const head=document.createElement('div');
+  const handle=document.createElement('span');handle.className='dragHandle';handle.textContent='⠿ টানো';
+  handle.title='ধরে টেনে আগে-পরে সাজাও';
+  const title=document.createElement('b');
+  title.textContent=' '+(i+1)+'. '+(p.label||p.name)+' ';
+  const st=document.createElement('span');st.className=p.key_set?'ok':'no';
+  st.textContent=p.placeholder?'🔒 placeholder (account id লাগবে)':
+    p.key_set?('✅ key আছে '+(p.masked||'')+' ('+(p.key_source==='env'?'Render-এ স্থায়ী':'এখানে সেভ করা')+')'):'❌ key নেই';
+  head.append(handle,title,st);card.appendChild(head);
+  const meta=document.createElement('small');meta.textContent='Model: '+p.model;card.appendChild(meta);
+  const row=document.createElement('div');row.className='optRow';
+  const up=document.createElement('button');up.className='smallBtn';up.textContent='▲ আগে';
+  up.onclick=()=>moveProvider(p.name,-1);
+  const dn=document.createElement('button');dn.className='smallBtn';dn.textContent='▼ পরে';
+  dn.onclick=()=>moveProvider(p.name,1);
+  row.append(up,dn);card.appendChild(row);
+  const inp=document.createElement('input');inp.type='password';inp.autocomplete='off';
+  inp.placeholder=(p.label||p.name)+' API key paste করো';
+  card.appendChild(inp);
+  const save=document.createElement('button');save.className='smallBtn';save.textContent='💾 Key সেভ করো';
+  save.onclick=()=>saveProviderKey(p.name,inp);
+  card.appendChild(save);
+  if(p.key_source==='saved'){
+   const del=document.createElement('button');del.className='smallBtn reject';del.textContent='🗑️ Key মুছো';
+   del.onclick=()=>deleteProviderKey(p.name);card.appendChild(del);}
+  makeDraggable(card,handle,box,()=>{provOrder=[...box.children].map(c=>c.dataset.name);saveProviderOrder();});
+  box.appendChild(card);
+ });
+}
+async function provPost(path,body){
+ const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',...authHeaders()},
+  body:JSON.stringify(body)});
+ const d=await r.json().catch(()=>({}));
+ $('provOut').textContent=r.ok?(d.message||'✅ হয়েছে'):'⚠️ '+(d.error||'হয়নি — সঠিক owner token বসাও (নিচের ঘরে)।');
+ if(r.ok&&d.providers)renderProviders(d.providers);
+ return r.ok;
+}
+async function saveProviderKey(name,inp){
+ if(!inp.value.trim()){$('provOut').textContent='⚠️ আগে key paste করো।';return;}
+ if(await provPost('/providers/key',{provider:name,key:inp.value.trim()}))inp.value='';
+}
+function deleteProviderKey(name){provPost('/providers/key/delete',{provider:name});}
+function moveProvider(name,dir){
+ const i=provOrder.indexOf(name),j=i+dir;
+ if(j<0||j>=provOrder.length)return;
+ [provOrder[i],provOrder[j]]=[provOrder[j],provOrder[i]];
+ saveProviderOrder(true);
+}
+async function saveProviderOrder(reload){
+ localStorage.setItem('providerOrder',JSON.stringify(provOrder));
+ if(await provPost('/providers/order',{order:provOrder})&&reload)load();
+}
+/* Generic drag: mouse + touch via Pointer Events on handle */
+function makeDraggable(el,handle,container,onDrop){
+ handle.addEventListener('pointerdown',e=>{
+  e.preventDefault();el.classList.add('dragging');
+  handle.setPointerCapture(e.pointerId);
+  const move=ev=>{
+   const siblings=[...container.children].filter(c=>c!==el);
+   const after=siblings.find(c=>{const r=c.getBoundingClientRect();
+     return ev.clientY<r.top+r.height/2;});
+   if(after)container.insertBefore(el,after);else container.appendChild(el);
+  };
+  const up=()=>{el.classList.remove('dragging');
+   handle.removeEventListener('pointermove',move);
+   handle.removeEventListener('pointerup',up);
+   handle.removeEventListener('pointercancel',up);
+   if(onDrop)onDrop();};
+  handle.addEventListener('pointermove',move);
+  handle.addEventListener('pointerup',up);
+  handle.addEventListener('pointercancel',up);
+ });
+}
+/* Whole dashboard sections as draggable cards */
+function sectionCards(){return [...document.querySelectorAll('.card[data-sec]')];}
+function applySectionOrder(order){
+ const cards=sectionCards();if(!cards.length)return;
+ const parent=cards[0].parentNode;
+ const by={};cards.forEach(c=>by[c.dataset.sec]=c);
+ order.forEach(id=>{if(by[id])parent.appendChild(by[id]);});
+ cards.forEach(c=>parent.appendChild(c));
+}
+function saveSectionOrder(){
+ const order=sectionCards().map(c=>c.dataset.sec);
+ localStorage.setItem('sectionOrder',JSON.stringify(order));
+ fetch('/settings',{method:'POST',headers:{'Content-Type':'application/json',...authHeaders()},
+  body:JSON.stringify({section_order:order})}).catch(()=>{});
+}
+function initSections(){
+ const cards=sectionCards();if(!cards.length)return;
+ const parent=cards[0].parentNode;
+ cards.forEach(card=>{
+  const h=card.querySelector('h3');if(!h)return;
+  const handle=document.createElement('span');handle.className='dragHandle secHandle';
+  handle.textContent='⠿';handle.title='Card টেনে সাজাও';
+  h.appendChild(handle);
+  makeDraggable(card,handle,parent,saveSectionOrder);
+ });
+ try{const saved=JSON.parse(localStorage.getItem('sectionOrder')||'null');
+  if(Array.isArray(saved))applySectionOrder(saved);}catch(e){}
+}
+initSections();
 
 async function renderAuth(auth){
  const box=$('authBox'); box.textContent='';

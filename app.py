@@ -23,6 +23,7 @@ PROJECTS = BASE / "projects"; PROJECTS.mkdir(exist_ok=True)
 SETTINGS_FILE = BASE / "settings.json"
 TOPICS_FILE = BASE / "topics.json"
 MEMBERS_FILE = BASE / "members.json"
+KEYS_FILE = BASE / "provider_keys.json"  # owner-pasted keys, never returned
 TZ = ZoneInfo("Asia/Dhaka")
 MAX_BODY = 32 * 1024
 
@@ -33,7 +34,12 @@ PROVIDERS = [
     {"name":"openrouter","env":"OPENROUTER_API_KEY","base":"https://openrouter.ai/api/v1","model":os.getenv("OPENROUTER_MODEL","meta-llama/llama-3.3-70b-instruct:free")},
     {"name":"cerebras","env":"CEREBRAS_API_KEY","base":"https://api.cerebras.ai/v1","model":os.getenv("CEREBRAS_MODEL","llama-3.3-70b")},
     {"name":"mistral","env":"MISTRAL_API_KEY","base":"https://api.mistral.ai/v1","model":os.getenv("MISTRAL_MODEL","mistral-small-latest")},
+    {"name":"zai","env":"ZAI_API_KEY","base":"https://api.z.ai/api/paas/v4","model":os.getenv("ZAI_MODEL","glm-4.7-flash")},
+    # Cloudflare needs account id in URL: placeholder until CLOUDFLARE_ACCOUNT_ID env set
+    {"name":"cloudflare","env":"CLOUDFLARE_API_KEY","base":"","model":os.getenv("CLOUDFLARE_MODEL","@cf/meta/llama-3.3-70b-instruct-fp8-fast"),"placeholder":True},
 ]
+PROVIDER_LABELS = {"gemini":"Gemini","groq":"Groq","openrouter":"OpenRouter",
+    "cerebras":"Cerebras","mistral":"Mistral","zai":"Z.AI GLM","cloudflare":"Cloudflare Workers AI"}
 state = {"last_stage":"idle","last_run":None,"history":[]}
 run_lock = threading.Lock()
 settings_lock = threading.Lock()
@@ -69,11 +75,30 @@ def _valid_chain(v):
         if n in NODE_IDS and n not in chain: chain.append(n)
     return chain or None
 
+SECTION_IDS = ("guide","login","api","trending","workflow","master","schedule","projects")
+def _valid_section_order(v):
+    if not isinstance(v, list): return None
+    order=[]
+    for n in v:
+        if n in SECTION_IDS and n not in order: order.append(n)
+    return (order + [n for n in SECTION_IDS if n not in order]) if order else None
+
+def _valid_provider_order(v):
+    if not isinstance(v, list): return None
+    names = [p["name"] for p in PROVIDERS]
+    order = []
+    for n in v:
+        if n in names and n not in order: order.append(n)
+    if not order: return None
+    return order + [n for n in names if n not in order]
+
 def load_settings():
     s = {"schedule_time": _valid_time(os.getenv("SCHEDULE_TIME")) or "09:00",
          "schedule_enabled": os.getenv("SCHEDULE_ENABLED","1").strip().lower() not in ("0","false","no","off"),
          "trigger_type": "schedule", "workflow_nodes": list(STANDARD_CHAIN),
-         "video_type": "ai_tutorial", "emotion": "energetic"}
+         "video_type": "ai_tutorial", "emotion": "energetic",
+         "provider_order": [p["name"] for p in PROVIDERS],
+         "section_order": list(SECTION_IDS)}
     try:
         saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
         if isinstance(saved, dict):
@@ -83,6 +108,10 @@ def load_settings():
             if _valid_chain(saved.get("workflow_nodes")): s["workflow_nodes"] = _valid_chain(saved["workflow_nodes"])
             if saved.get("video_type") in VIDEO_TYPES: s["video_type"] = saved["video_type"]
             if saved.get("emotion") in EMOTIONS: s["emotion"] = saved["emotion"]
+            if _valid_provider_order(saved.get("provider_order")):
+                s["provider_order"] = _valid_provider_order(saved["provider_order"])
+            if _valid_section_order(saved.get("section_order")):
+                s["section_order"] = _valid_section_order(saved["section_order"])
     except Exception:
         pass  # missing/corrupt settings file -> env defaults, never crash
     return s
@@ -103,13 +132,65 @@ def next_run(s=None):
     return nxt.isoformat()
 
 # ---------- AI providers with seamless failover ----------
-def key_of(p): return os.getenv(p["env"],"").strip()
-def available(): return [p for p in PROVIDERS if key_of(p)]
+keys_lock = threading.Lock()
+def load_saved_keys():
+    try:
+        d = json.loads(KEYS_FILE.read_text(encoding="utf-8"))
+        if isinstance(d, dict):
+            return {k: v for k, v in d.items()
+                    if k in PROVIDER_LABELS and isinstance(v, str) and v.strip()}
+    except Exception:
+        pass
+    return {}
+
+def save_saved_keys(keys):
+    with keys_lock:
+        tmp = KEYS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(keys), encoding="utf-8")
+        try: tmp.chmod(0o600)
+        except OSError: pass
+        tmp.replace(KEYS_FILE)
+        try: KEYS_FILE.chmod(0o600)
+        except OSError: pass
+
+def key_of(p):
+    """Env key first (permanent), else owner-pasted saved key."""
+    return os.getenv(p["env"],"").strip() or load_saved_keys().get(p["name"],"").strip()
+
+def key_source(p):
+    if os.getenv(p["env"],"").strip(): return "env"
+    if load_saved_keys().get(p["name"],"").strip(): return "saved"
+    return None
+
+def provider_base(p):
+    if p["name"] == "cloudflare":
+        acct = os.getenv("CLOUDFLARE_ACCOUNT_ID","").strip()
+        return f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/v1" if acct else ""
+    return p["base"]
+
+def ordered_providers():
+    order = load_settings().get("provider_order") or [p["name"] for p in PROVIDERS]
+    by = {p["name"]: p for p in PROVIDERS}
+    return [by[n] for n in order if n in by]
+
+def provider_status():
+    out = []
+    for i, p in enumerate(ordered_providers()):
+        src = key_source(p); k = key_of(p)
+        out.append({"name": p["name"], "label": PROVIDER_LABELS[p["name"]],
+            "priority": i + 1, "key_set": bool(k), "key_source": src,
+            "masked": ("••••" + k[-4:]) if k else None,
+            "model": p["model"], "placeholder": bool(p.get("placeholder")) and not provider_base(p),
+            "usable": bool(k and provider_base(p))})
+    return out
+
+def available():
+    return [p for p in ordered_providers() if key_of(p) and provider_base(p)]
 
 def call_provider(p, system, user, timeout=60):
     body = json.dumps({"model":p["model"],"messages":[
         {"role":"system","content":system},{"role":"user","content":user}]}).encode()
-    req = urllib.request.Request(p["base"]+"/chat/completions", data=body,
+    req = urllib.request.Request(provider_base(p)+"/chat/completions", data=body,
         headers={"Content-Type":"application/json","Authorization":"Bearer "+key_of(p)})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data = json.loads(r.read())
@@ -582,6 +663,19 @@ def require(headers, permission):
     members = auth_google.load_members(str(MEMBERS_FILE))
     return auth_google.authorize(headers, permission, members)
 
+def require_owner(headers):
+    """Key save/delete/reorder: owner token match or owner Google session.
+    If neither lock nor OAuth configured, refuse (never open key entry)."""
+    token = os.getenv("OWNER_TOKEN","").strip()
+    if token and hmac.compare_digest(headers.get("X-Owner-Token",""), token):
+        return True
+    if auth_google.oauth_configured():
+        members = auth_google.load_members(str(MEMBERS_FILE))
+        allowed, who = auth_google.authorize(headers, "manage_members", members)
+        if allowed and who and auth_google.role_of(who.get("email",""), members) == "owner":
+            return True
+    return False
+
 def auth_status():
     return {"oauth_configured": auth_google.oauth_configured(),
             "owner_emails_set": bool(auth_google.owner_emails()),
@@ -665,8 +759,8 @@ class H(BaseHTTPRequestHandler):
             elif path == "/status":
                 s = load_settings()
                 self.send_json({
-                    "providers":[{"name":p["name"],"key_set":bool(key_of(p)),"model":p["model"]}
-                                 for p in PROVIDERS],
+                    "providers":provider_status(),
+                    "provider_note":"AI card drag করে আগে-পরে সাজাও — উপরেরটা আগে চলবে, লিমিট শেষ হলে পরেরটা। Key এখানে paste করে সেভ করা যায় (owner token লাগবে); ⚠️ server restart/redeploy হলে paste করা key মুছে যেতে পারে — স্থায়ী করতে Render Environment-এ বসাও।",
                     "any_key": bool(available()),
                     "owner_lock": bool(os.getenv("OWNER_TOKEN","").strip()),
                     "stage":state["last_stage"],"last_run":state["last_run"],
@@ -836,7 +930,8 @@ class H(BaseHTTPRequestHandler):
         remotion_match = re.fullmatch(r"/projects/([^/]+)/remotion/render", path)
         packaging_match = re.fullmatch(r"/projects/([^/]+)/packaging", path)
         publish_match = re.fullmatch(r"/projects/([^/]+)/publish", path)
-        if (path not in ("/master","/settings","/topics/refresh","/owner/members")
+        if (path not in ("/master","/settings","/topics/refresh","/owner/members",
+                         "/providers/key","/providers/key/delete","/providers/order")
                 and not decision_match and not video_match and not scene_match
                 and not remotion_match and not packaging_match and not publish_match):
             return self.not_found()
@@ -844,7 +939,12 @@ class H(BaseHTTPRequestHandler):
                       "change_schedule" if path == "/settings" else
                       "manage_members" if path == "/owner/members" else
                       "run_workflow")
-        allowed, _who = require(self.headers, permission)
+        if path.startswith("/providers/"):
+            if not require_owner(self.headers):
+                return self.send_json({"error":"⛔ শুধু owner পারবে — সঠিক owner token বসাও (নিচের ঘরে) অথবা owner Gmail দিয়ে login করো।"}, 403)
+            allowed = True
+        else:
+            allowed, _who = require(self.headers, permission)
         if not allowed:
             return self.send_json({"error":"Owner permission লাগবে। Google login (owner/member) "
                                            "অথবা সঠিক owner token দাও।"}, 403)
@@ -852,7 +952,42 @@ class H(BaseHTTPRequestHandler):
         if payload is None:
             return self.send_json({"error":"ভুল ডেটা পাঠানো হয়েছে। আবার চেষ্টা করো।"}, 400)
         try:
-            if path == "/master":
+            if path in ("/providers/key","/providers/key/delete","/providers/order"):
+                if path == "/providers/order":
+                    order = _valid_provider_order(payload.get("order"))
+                    if not order:
+                        return self.send_json({"error":"ঠিক AI order পাঠাও"}, 400)
+                    s = load_settings(); s["provider_order"] = order
+                    try: save_settings(s)
+                    except OSError:
+                        return self.send_json({"error":"Order সেভ করা যায়নি, আবার চেষ্টা করো"}, 500)
+                    return self.send_json({"ok":True,"providers":provider_status(),
+                        "message":"✅ AI order সেভ হয়েছে — উপরেরটা আগে চলবে।"})
+                name = payload.get("provider")
+                if name not in PROVIDER_LABELS:
+                    return self.send_json({"error":"ঠিক AI বেছে নাও"}, 400)
+                keys = load_saved_keys()
+                if path == "/providers/key/delete":
+                    if name not in keys:
+                        env_note = (" এই key Render Environment-এ বসানো — ওখান থেকে মুছতে হবে।"
+                                    if os.getenv(_provider_by_name(name)["env"],"").strip() else "")
+                        return self.send_json({"error":"এখানে সেভ করা key নেই।"+env_note}, 400)
+                    keys.pop(name, None)
+                    try: save_saved_keys(keys)
+                    except OSError:
+                        return self.send_json({"error":"Key মোছা যায়নি, আবার চেষ্টা করো"}, 500)
+                    return self.send_json({"ok":True,"providers":provider_status(),
+                        "message":f"🗑️ {PROVIDER_LABELS[name]}-এর সেভ করা key মুছে ফেলা হয়েছে।"})
+                key = payload.get("key")
+                if not isinstance(key, str) or not (8 <= len(key.strip()) <= 500) or any(c.isspace() for c in key.strip()):
+                    return self.send_json({"error":"ঠিক API key paste করো (ফাঁকা/ছোট key চলবে না)"}, 400)
+                keys[name] = key.strip()
+                try: save_saved_keys(keys)
+                except OSError:
+                    return self.send_json({"error":"Key সেভ করা যায়নি, আবার চেষ্টা করো"}, 500)
+                return self.send_json({"ok":True,"providers":provider_status(),
+                    "message":f"✅ {PROVIDER_LABELS[name]} key সেভ হয়েছে। ⚠️ Server restart হলে মুছে যেতে পারে — স্থায়ী করতে Render Environment-এ বসাও।"})
+            elif path == "/master":
                 instruction = payload.get("instruction")
                 if not isinstance(instruction, str) or not instruction.strip():
                     return self.send_json({"error":"কী করতে হবে সেটা লিখে দাও (instruction দাও)"}, 400)
@@ -1016,6 +1151,16 @@ class H(BaseHTTPRequestHandler):
                     if payload["video_type"] not in VIDEO_TYPES:
                         return self.send_json({"error":"ঠিক ভিডিও type বেছে নাও"}, 400)
                     s["video_type"] = payload["video_type"]
+                if "section_order" in payload:
+                    so = _valid_section_order(payload.get("section_order"))
+                    if not so:
+                        return self.send_json({"error":"ঠিক section order পাঠাও"}, 400)
+                    s["section_order"] = so
+                if "provider_order" in payload:
+                    po = _valid_provider_order(payload.get("provider_order"))
+                    if not po:
+                        return self.send_json({"error":"ঠিক AI order পাঠাও"}, 400)
+                    s["provider_order"] = po
                 if "emotion" in payload:
                     if payload["emotion"] not in EMOTIONS:
                         return self.send_json({"error":"ঠিক emotion বেছে নাও"}, 400)
