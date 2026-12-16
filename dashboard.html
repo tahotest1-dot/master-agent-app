@@ -3,7 +3,7 @@
 body{font-family:sans-serif;background:#0f1220;color:#eee;max-width:800px;margin:auto;padding:16px;line-height:1.55}
 .card{background:#1a1f38;border-radius:12px;padding:16px;margin:12px 0}
 button{background:#ffb300;border:0;padding:10px 18px;border-radius:8px;font-weight:bold;cursor:pointer}
-textarea,input{width:100%;border-radius:8px;padding:9px;box-sizing:border-box;margin:6px 0}
+textarea,input,select{width:100%;border-radius:8px;padding:9px;box-sizing:border-box;margin:6px 0}
 textarea{height:80px}pre{white-space:pre-wrap;word-break:break-word}
 .ok{color:#4ade80}.no{color:#f87171}.warn{color:#fbbf24}small{color:#aab}li{margin:4px 0}
 .proj{display:block;width:100%;text-align:left;background:#232a4d;color:#eee;margin:6px 0;padding:12px}
@@ -21,6 +21,15 @@ video{width:100%;max-width:340px;border-radius:12px;display:block;margin:10px au
 .node.failed{border-color:#f87171}.node.locked{opacity:.55}
 @keyframes pulse{50%{box-shadow:0 0 0 6px rgba(255,179,0,.25)}}
 
+
+.optRow{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.optBtn{background:#232a4d;color:#eee;border:2px solid #3a4370;padding:10px 12px}
+.optBtn.sel{border-color:#ffb300;background:#3a2f10;color:#ffd54f}
+.optBtn:disabled{opacity:.5;cursor:not-allowed}
+.paletteBtn{background:#232a4d;color:#eee;margin:4px 4px 4px 0;padding:9px 12px}
+.smallBtn{padding:7px 10px;margin:4px 6px 4px 0}
+.chip{display:inline-block;background:#232a4d;border:1px solid #ffb300;color:#ffd54f;border-radius:999px;padding:3px 10px;margin:2px 4px 2px 0}
+select{background:#fff;color:#111;border-radius:8px;padding:9px;box-sizing:border-box;margin:6px 0}
 </style></head>
 <body><h2>🤖 Tahsan Master Agent</h2>
 <button id="installBtn" style="display:none">📱 ফোনে অ্যাপ ইনস্টল করো</button>
@@ -56,13 +65,44 @@ video{width:100%;max-width:340px;border-radius:12px;display:block;margin:10px au
 <div class="card"><h3>API Key স্ট্যাটাস</h3><div id="keys">লোড হচ্ছে…</div><p id="stage"></p></div>
 
 
-<div class="card"><h3>🔀 Workflow — কাজের ধাপ</h3>
-<p><small>তোমাকে drag করতে হবে না — Agent নিজেই একটার পর একটা ধাপ চালাবে। কোন ধাপে চাপ দিলে তার কাজ আর ফলাফল নিচে দেখবে। চাইলে node টেনে সরাতেও পারো।</small></p>
+<div class="card"><h3>🔀 Automation Workflow — Trigger + Node</h3>
+<p><small>তোমাকে drag করতে হবে না — Agent নিজেই node গুলো সাজিয়ে একটার পর একটা চালাবে। তুমি শুধু trigger আর ভিডিওর type/emotion বেছে দাও।</small></p>
+<h4>⚡ Trigger — কাজ কখন শুরু হবে?</h4>
+<div class="optRow">
+<button class="optBtn" id="trigSchedule" onclick="setTrigger('schedule')">⏰ Schedule trigger<br><small>প্রতিদিন নির্দিষ্ট সময়ে অটো</small></button>
+<button class="optBtn" id="trigManual" onclick="setTrigger('manual')">▶ Manual trigger<br><small>বাটন চাপলেই শুরু</small></button>
+<button class="optBtn" id="trigGmail" onclick="gmailTriggerInfo()">📩 Gmail trigger<br><small>🔒 connect করা হয়নি</small></button>
+</div>
+<pre id="trigOut"></pre>
+<h4>🎬 ভিডিওর type আর emotion</h4>
+<label><small>ভিডিও type</small>
+<select id="videoType" onchange="saveChoices()">
+<option value="ai_tutorial">🤖 AI টিউটোরিয়াল</option>
+<option value="news">📰 খবর/আপডেট</option>
+<option value="listicle">🔢 লিস্ট/টপ-৫</option>
+<option value="documentary">🎥 ডকুমেন্টারি</option>
+<option value="phone_review">📱 ফোন রিভিউ</option>
+<option value="advertising">📣 বিজ্ঞাপন</option>
+</select></label>
+<label><small>Emotion / tone</small>
+<select id="emotion" onchange="saveChoices()">
+<option value="energetic">🔥 উৎসাহী</option>
+<option value="friendly">😊 বন্ধুসুলভ</option>
+<option value="surprised">😲 বিস্ময়</option>
+<option value="serious">⚠️ সিরিয়াস/সতর্ক</option>
+<option value="happy_cta">🎉 হাসিখুশি CTA</option>
+</select></label>
+<h4>🧩 Node chain — একটার সাথে একটা যুক্ত</h4>
 <div id="flowWrap"><svg id="flowSvg"></svg></div>
-<p><button id="flowRunBtn" onclick="runWorkflow()">▶ পুরো Workflow চালাও (টপিক → স্ক্রিপ্ট → Voice → ভিডিও)</button></p>
+<div class="optRow">
+<button onclick="togglePalette()">➕ node যোগ করো</button>
+<button onclick="agentPreset()">🤖 Agent দিয়ে সাজাও</button>
+</div>
+<div id="palette" style="display:none"></div>
+<p><button id="flowRunBtn" onclick="runWorkflow()">▶ পুরো Workflow চালাও</button></p>
 <pre id="flowOut"></pre>
-<div id="nodeDetail" class="stageBox">কোনো ধাপে চাপ দাও, বিস্তারিত এখানে দেখবে।</div>
-<p><small>⏰ প্রতিদিন সকাল ৯টায় অটো রান হয়। পোস্ট ধাপটা বন্ধ আছে — Final OK আর YouTube account connect ছাড়া কিছু পোস্ট হবে না।</small></p></div>
+<div id="nodeDetail" class="stageBox">কোনো node-এ চাপ দাও — কাজ, ফলাফল, সরানো/আগে-পরে করার বাটন এখানে দেখবে।</div>
+<p><small>সৎ নোট: টপিক/স্ক্রিপ্ট/টাইটেল node সরালে ওই ধাপ চলবে না; Voice node না থাকলে ভিডিওতে voice হবে না; ভিডিও node না থাকলে ভিডিও বানানো হবে না। 🚀 পোস্ট, 📩 Gmail, 💾 Drive node এখনো connect করা হয়নি — ওগুলো শুধু দেখানো, কাজ করে না। Final OK ছাড়া কিছু পোস্ট হবে না।</small></p></div>
 
 <div class="card"><h3>মাস্টারকে বলো</h3>
 <label><small>Owner token (owner lock চালু থাকলে লাগবে; এই ফোনেই সেভ থাকবে)</small>
@@ -97,7 +137,12 @@ async function load(){
    ? '<span class="ok">🔒 Owner lock চালু আছে</span> — token ছাড়া কেউ কাজ চালাতে পারবে না।'
    : '<span class="warn">⚠️ Owner lock এখনো চালু নেই</span> — লিংক জানলেই যে কেউ কাজ চালাতে পারবে। Muse-কে বললে hosting settings-এ OWNER_TOKEN বসিয়ে lock চালু করে দেবে।';
   $('stage').textContent='ধাপ: '+s.stage+' | পরের অটো রান: '+(s.next_daily_run||'বন্ধ আছে');
-  if(s.schedule){$('schedTime').value=s.schedule.schedule_time;$('schedOn').checked=!!s.schedule.schedule_enabled;}
+  if(s.schedule){$('schedTime').value=s.schedule.schedule_time;$('schedOn').checked=!!s.schedule.schedule_enabled;
+   if(s.schedule.trigger_type){triggerType=s.schedule.trigger_type;paintTrigger();}
+   if(Array.isArray(s.schedule.workflow_nodes)&&s.schedule.workflow_nodes.length){
+    chain=s.schedule.workflow_nodes.filter(id=>NODE_DEFS[id]);buildFlow();}
+   if(s.schedule.video_type)$('videoType').value=s.schedule.video_type;
+   if(s.schedule.emotion)$('emotion').value=s.schedule.emotion;}
   $('projects').textContent='';
   if(s.projects.length){s.projects.forEach(n=>{const b=document.createElement('button');b.className='proj';b.textContent='📁 '+n+'  ›  খুলতে চাপ দাও';b.onclick=()=>openProject(n);$('projects').appendChild(b);});}
   else $('projects').textContent='এখনো কোনো প্রজেক্ট নেই।';
@@ -105,23 +150,80 @@ async function load(){
 }
 
 // ---------- n8n-like workflow ----------
-const NODES=[
- {id:'topic',icon:'🎯',label:'টপিক',x:2,y:4,desc:'Agent আজকের সেরা AI টপিক বেছে নেয় আর যাচাই করে।'},
- {id:'script',icon:'📝',label:'স্ক্রিপ্ট',x:36,y:4,desc:'বাংলা ভয়েসওভার স্ক্রিপ্ট লেখা হয়, আরেক AI যাচাই করে ঠিক করে।'},
- {id:'voice',icon:'🎙️',label:'Voice',x:70,y:4,desc:'স্ক্রিপ্ট থেকে বাংলা voice তৈরি হয় (free TTS)। না হলে সৎভাবে জানানো হয়।'},
- {id:'video',icon:'🎬',label:'ভিডিও',x:70,y:46,desc:'Voice + লেখা দিয়ে vertical MP4 ভিডিও তৈরি হয়।'},
- {id:'packaging',icon:'🖼️',label:'থাম্বনেইল/টাইটেল',x:36,y:46,desc:'টাইটেল, থাম্বনেইলের লেখা, ডেসক্রিপশন তৈরি হয়।'},
- {id:'final_ok',icon:'✅',label:'Final OK',x:2,y:46,desc:'তুমি দেখে Final OK দিলে তবেই পরের ধাপ। OK ছাড়া পোস্ট হবে না।'},
- {id:'post',icon:'🚀',label:'পোস্ট',x:36,y:80,desc:'এখন বন্ধ আছে। Final OK + YouTube account connect হলে তবেই পোস্ট হবে।'}];
-const EDGES=[['topic','script'],['script','voice'],['voice','video'],['video','packaging'],['packaging','final_ok'],['final_ok','post']];
+const NODE_DEFS={
+ topic:{icon:'🎯',label:'টপিক',desc:'Agent আজকের সেরা টপিক বেছে নেয় আর যাচাই করে।'},
+ script:{icon:'📝',label:'স্ক্রিপ্ট',desc:'বাংলা ভয়েসওভার স্ক্রিপ্ট লেখা হয়, আরেক AI যাচাই করে ঠিক করে।'},
+ voice:{icon:'🎙️',label:'Voice',desc:'স্ক্রিপ্ট থেকে বাংলা voice তৈরি হয় (free TTS)। এই node না থাকলে ভিডিওতে voice হবে না।'},
+ video:{icon:'🎬',label:'ভিডিও',desc:'Voice + লেখা দিয়ে vertical MP4 ভিডিও তৈরি হয়, বেছে নেওয়া emotion-এর রঙে।'},
+ packaging:{icon:'🖼️',label:'থাম্বনেইল/টাইটেল',desc:'টাইটেল, থাম্বনেইলের লেখা, ডেসক্রিপশন তৈরি হয়।'},
+ final_ok:{icon:'✅',label:'Final OK',desc:'তুমি দেখে Final OK দিলে তবেই পরের ধাপ। OK ছাড়া পোস্ট হবে না।'},
+ post:{icon:'🚀',label:'পোস্ট',desc:'🔒 এখন বন্ধ আছে। Final OK + YouTube account connect হলে তবেই পোস্ট হবে।'}};
+const STANDARD_CHAIN=['topic','script','voice','video','packaging','final_ok','post'];
+let chain=STANDARD_CHAIN.slice(), triggerType='schedule';
+try{const c=JSON.parse(localStorage.getItem('workflowNodes')||'null');
+ if(Array.isArray(c)&&c.length)chain=c.filter(id=>NODE_DEFS[id]);
+ triggerType=localStorage.getItem('triggerType')||'schedule';}catch(e){}
 let nodeState={}, projectData=null, masterStage='idle';
 const STATUS_TXT={waiting:'⏳ অপেক্ষায়',running:'🔄 চলছে…',done:'✅ হয়ে গেছে',failed:'❌ সমস্যা হয়েছে',locked:'🔒 বন্ধ আছে'};
+async function saveChoices(){
+ localStorage.setItem('workflowNodes',JSON.stringify(chain));
+ localStorage.setItem('triggerType',triggerType);
+ localStorage.setItem('videoType',$('videoType').value);
+ localStorage.setItem('emotion',$('emotion').value);
+ try{await fetch('/settings',{method:'POST',
+  headers:{'Content-Type':'application/json',...authHeaders()},
+  body:JSON.stringify({trigger_type:triggerType,workflow_nodes:chain,
+   video_type:$('videoType').value,emotion:$('emotion').value})});}catch(e){}
+}
+function paintTrigger(){
+ $('trigSchedule').classList.toggle('sel',triggerType==='schedule');
+ $('trigManual').classList.toggle('sel',triggerType==='manual');
+ $('trigOut').textContent=triggerType==='schedule'
+  ?'⏰ Schedule trigger চালু — প্রতিদিন বেছে নেওয়া সময়ে Agent নিজে কাজ শুরু করবে।'
+  :'▶ Manual trigger চালু — নিচের ▶ পুরো Workflow চালাও বাটন চাপলেই কাজ শুরু হবে।';
+}
+function setTrigger(t){triggerType=t;paintTrigger();saveChoices();}
+function gmailTriggerInfo(){
+ $('trigOut').textContent='📩 Gmail trigger এখনো connect করা হয়নি — Gmail connect ছাড়া এটা চলবে না, তাই এটা বন্ধ রাখা হয়েছে। এখন Schedule বা Manual trigger ব্যবহার করো।';
+}
+function togglePalette(){
+ const pal=$('palette');
+ if(pal.style.display!=='none'){pal.style.display='none';return;}
+ pal.textContent='';pal.style.display='block';
+ const h=document.createElement('p');
+ h.innerHTML='<small>কোন node যোগ করবে চাপ দাও (Agent chain-এর শেষে বসিয়ে দেবে):</small>';
+ pal.appendChild(h);
+ Object.keys(NODE_DEFS).forEach(id=>{
+  const b=document.createElement('button');b.className='paletteBtn';
+  b.textContent=NODE_DEFS[id].icon+' '+NODE_DEFS[id].label+(chain.includes(id)?' ✓ আছে':'');
+  b.disabled=chain.includes(id);
+  b.onclick=()=>{chain.push(id);buildFlow();refreshFlow();togglePalette();saveChoices();
+   $('flowOut').textContent='✅ '+NODE_DEFS[id].label+' node যোগ হয়েছে।';};
+  pal.appendChild(b);
+ });
+ const g=document.createElement('button');g.className='paletteBtn';
+ g.textContent='📩 Gmail পাঠাও 🔒 connect হয়নি';
+ g.onclick=()=>{$('flowOut').textContent='📩 Gmail পাঠানো এখনো connect করা হয়নি — Gmail connect ছাড়া এটা কাজ করবে না।';};
+ pal.appendChild(g);
+ const d=document.createElement('button');d.className='paletteBtn';
+ d.textContent='💾 Drive সেভ 🔒 connect হয়নি';
+ d.onclick=()=>{$('flowOut').textContent='💾 Drive সেভ এখনো connect করা হয়নি — ভিডিও তৈরি হলে প্রজেক্ট থেকে download করে রাখো।';};
+ pal.appendChild(d);
+}
+function agentPreset(){
+ chain=STANDARD_CHAIN.slice();buildFlow();refreshFlow();saveChoices();
+ $('flowOut').textContent='🤖 Agent standard chain সাজিয়ে দিয়েছে: টপিক → স্ক্রিপ্ট → Voice → ভিডিও → থাম্বনেইল/টাইটেল → Final OK → পোস্ট (বন্ধ)।';
+}
 function buildFlow(){
  const wrap=$('flowWrap');
- NODES.forEach(n=>{
-  const el=document.createElement('div');el.className='node';el.id='node-'+n.id;
-  el.style.left=n.x+'%';el.style.top=n.y+'%';
-  el.innerHTML='<b>'+n.icon+' '+n.label+'</b><small>⏳ অপেক্ষায়</small>';
+ wrap.querySelectorAll('.node').forEach(el=>el.remove());
+ const rows=Math.max(1,Math.ceil(chain.length/3));
+ wrap.style.height=(rows*118+16)+'px';
+ chain.forEach((id,i)=>{
+  const n=NODE_DEFS[id],el=document.createElement('div');
+  el.className='node';el.id='node-'+id;
+  el.style.left=(2+(i%3)*34)+'%';el.style.top=(8+Math.floor(i/3)*118)+'px';
+  el.innerHTML='<b>'+n.icon+' '+n.label+'</b><small>'+(STATUS_TXT[nodeState[id]||'waiting'])+'</small>';
   let sx,sy,ox,oy,moved;
   el.addEventListener('pointerdown',e=>{sx=e.clientX;sy=e.clientY;ox=el.offsetLeft;oy=el.offsetTop;moved=false;el.setPointerCapture(e.pointerId);});
   el.addEventListener('pointermove',e=>{
@@ -131,7 +233,7 @@ function buildFlow(){
    if(moved){el.style.left=Math.max(0,Math.min(wrap.clientWidth-104,ox+dx))+'px';
     el.style.top=Math.max(0,Math.min(wrap.clientHeight-70,oy+dy))+'px';drawEdges();}
   });
-  el.addEventListener('pointerup',()=>{if(!moved)showNode(n.id);sx=undefined;});
+  el.addEventListener('pointerup',()=>{if(!moved)showNode(id);sx=undefined;});
   wrap.appendChild(el);
  });
  drawEdges();
@@ -141,7 +243,7 @@ function drawEdges(){
  const svg=$('flowSvg'),wrap=$('flowWrap');
  svg.setAttribute('viewBox','0 0 '+wrap.clientWidth+' '+wrap.clientHeight);
  svg.textContent='';
- EDGES.forEach(([a,b])=>{
+ for(let i=0;i<chain.length-1;i++){const a=chain[i],b=chain[i+1];
   const p=nodeCenter(a),q=nodeCenter(b);
   const line=document.createElementNS('http://www.w3.org/2000/svg','line');
   line.setAttribute('x1',p.x);line.setAttribute('y1',p.y);
@@ -150,7 +252,7 @@ function drawEdges(){
   line.setAttribute('stroke',st==='done'?'#4ade80':st==='running'?'#ffb300':'#3a4370');
   line.setAttribute('stroke-width','3');line.setAttribute('stroke-dasharray','6 5');
   svg.appendChild(line);
- });
+ }
 }
 function setNode(id,st){
  nodeState[id]=st;const el=$('node-'+id);if(!el)return;
@@ -165,7 +267,7 @@ function stageText(id){
  return s?s.output:'';
 }
 function showNode(id){
- const n=NODES.find(x=>x.id===id),box=$('nodeDetail');
+ const n=NODE_DEFS[id],box=$('nodeDetail');
  box.textContent='';
  const h=document.createElement('h4');h.textContent=n.icon+' '+n.label+' — '+(STATUS_TXT[nodeState[id]||'waiting']);box.appendChild(h);
  const p=document.createElement('p');p.textContent=n.desc;box.appendChild(p);
@@ -187,6 +289,17 @@ function showNode(id){
       '⏳ তোমার Final OK-এর অপেক্ষায়। নিচের প্রজেক্ট খুলে OK/Reject দাও।';
  }
  if(out){const pre=document.createElement('pre');pre.textContent=out.slice(0,3000);box.appendChild(pre);}
+ const idx=chain.indexOf(id),row=document.createElement('div');
+ const mk=(txt,fn,dis)=>{const b=document.createElement('button');b.className='smallBtn';
+  b.textContent=txt;b.disabled=!!dis;b.onclick=fn;row.appendChild(b);};
+ mk('◀ আগে',()=>{if(idx>0){chain.splice(idx,1);chain.splice(idx-1,0,id);
+  buildFlow();refreshFlow();saveChoices();showNode(id);}},idx<=0);
+ mk('পরে ▶',()=>{if(idx<chain.length-1){chain.splice(idx,1);chain.splice(idx+1,0,id);
+  buildFlow();refreshFlow();saveChoices();showNode(id);}},idx>=chain.length-1);
+ mk('✕ node সরাও',()=>{chain=chain.filter(x=>x!==id);
+  buildFlow();refreshFlow();saveChoices();
+  box.textContent='Node সরানো হয়েছে। ফেরত আনতে ➕ node যোগ করো চাপো, অথবা 🤖 Agent দিয়ে সাজাও।';});
+ box.appendChild(row);
  box.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 function refreshFlow(){
@@ -228,11 +341,13 @@ async function runWorkflow(){
  $('flowOut').textContent='▶ Workflow চলছে — টপিক → স্ক্রিপ্ট → টাইটেল তৈরি হচ্ছে…';
  pollFlow();
  await run();
- if(currentProject){
-  $('flowOut').textContent='🎬 স্ক্রিপ্ট তৈরি। এখন Voice + ভিডিও বানানো হচ্ছে…';
+ if(currentProject&&chain.includes('video')){
+  $('flowOut').textContent='🎬 স্ক্রিপ্ট তৈরি। এখন '+(chain.includes('voice')?'Voice + ':'')+'ভিডিও বানানো হচ্ছে…';
   pollFlow();
   await makeVideo();
   $('flowOut').textContent='⏳ ভিডিও বানানো চলছে — node-এ status দেখো। হয়ে গেলে প্রজেক্টে download করতে পারবে। Final OK ছাড়া পোস্ট হবে না।';
+ }else if(currentProject){
+  $('flowOut').textContent='✅ প্রজেক্ট তৈরি। ভিডিও node chain-এ নেই বলে ভিডিও বানানো হয়নি — প্রজেক্ট খুলে 🎬 ভিডিও বানাও চাপ দিলে হবে।';
  }else{
   $('flowOut').textContent='⚠️ Workflow শুরু হয়নি — উপরে owner token ঠিক আছে কিনা দেখো।';
  }
@@ -253,6 +368,12 @@ async function openProject(name){
   const st=document.createElement('p');
   st.textContent=d.status==='approved'?'✅ Final OK দেওয়া হয়েছে':d.status==='rejected'?'❌ Reject করা হয়েছে':'⏳ তোমার Final OK-এর অপেক্ষায়';
   st.className=d.status==='approved'?'ok':d.status==='rejected'?'no':'warn';box.appendChild(st);
+  if(d.meta){const chips=document.createElement('p');
+   const mk=t=>{const c=document.createElement('span');c.className='chip';c.textContent=t;chips.appendChild(c);};
+   if(d.meta.video_type_label)mk('🎬 '+d.meta.video_type_label);
+   if(d.meta.emotion_label)mk('🎭 '+d.meta.emotion_label);
+   if(d.meta.trigger_type)mk(d.meta.trigger_type==='schedule'?'⏰ Schedule trigger':'▶ Manual trigger');
+   box.appendChild(chips);}
   if(!d.stages.length){const p=document.createElement('p');p.textContent='এই প্রজেক্টে এখনো লেখা নেই।';box.appendChild(p);}
   d.stages.forEach(s=>{const div=document.createElement('div');div.className='stageBox';
    const t=document.createElement('h4');t.textContent=s.title;div.appendChild(t);
@@ -350,7 +471,7 @@ async function run(){
  $('runBtn').disabled=true; out.textContent='কাজ চলছে… (কয়েক মিনিট লাগতে পারে, পেজ বন্ধ কোরো না)';
  try{
   const r=await fetch('/master',{method:'POST',headers:{'Content-Type':'application/json',...authHeaders()},
-   body:JSON.stringify({instruction:ins})});
+   body:JSON.stringify({instruction:ins,video_type:$('videoType').value,emotion:$('emotion').value,trigger_type:triggerType,workflow_nodes:chain})});
   const d=await r.json().catch(()=>({}));
   if(!r.ok){out.textContent='⚠️ '+(d.error||'সমস্যা হয়েছে, আবার চেষ্টা করো।');}
   else if(d.message){out.textContent=d.message;}
@@ -374,7 +495,9 @@ async function saveSchedule(){
  }catch(e){out.textContent='⚠️ সার্ভারে পৌঁছানো যায়নি — আবার চেষ্টা করো।';}
  load();
 }
-buildFlow(); refreshFlow();
+$('videoType').value=localStorage.getItem('videoType')||'ai_tutorial';
+$('emotion').value=localStorage.getItem('emotion')||'energetic';
+paintTrigger(); buildFlow(); refreshFlow();
 load().then(async()=>{
  try{
   const s=await(await fetch('/status')).json();

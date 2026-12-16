@@ -19,6 +19,15 @@ MAX_SCENES = 12
 MAX_TOTAL_SEC = 62.0
 BG = (13, 16, 32); CARD = (26, 31, 56); ACCENT = (255, 179, 0)
 WHITE = (240, 242, 255); MUTED = (170, 178, 205)
+EMOTION_STYLES = {
+ "energetic": ((255,179,0), "উৎসাহী"),
+ "friendly": ((74,222,128), "বন্ধুসুলভ"),
+ "surprised": ((192,132,252), "বিস্ময়"),
+ "serious": ((248,113,113), "সিরিয়াস/সতর্ক"),
+ "happy_cta": ((56,189,248), "হাসিখুশি CTA"),
+}
+TYPE_LABELS = {"ai_tutorial":"AI টিউটোরিয়াল","news":"খবর/আপডেট","listicle":"লিস্ট/টপ-৫",
+ "documentary":"ডকুমেন্টারি","phone_review":"ফোন রিভিউ","advertising":"বিজ্ঞাপন"}
 
 _jobs = {}
 _jobs_lock = threading.Lock()
@@ -184,7 +193,7 @@ def draw_centered(draw, cx, y, line, size, fill):
         x += draw.textlength(w, font=f) + space
 
 
-def scene_base(text, idx, total):
+def scene_base(text, idx, total, accent=ACCENT, emotion_label="", type_label=""):
     from PIL import Image, ImageDraw, ImageFont
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
@@ -194,9 +203,16 @@ def scene_base(text, idx, total):
             d.ellipse([x, y, x + 3, y + 3], fill=(30, 36, 64))
     d.rounded_rectangle([28, 150, W - 28, H - 190], radius=28, fill=CARD)
     f_num = ImageFont.truetype(str(FONT_BOLD), 30)
-    d.rounded_rectangle([48, 182, 48 + 118, 182 + 52], radius=16, fill=ACCENT)
+    d.rounded_rectangle([48, 182, 48 + 118, 182 + 52], radius=16, fill=accent)
     d.text((48 + 59, 182 + 27), f"{idx + 1} / {total}", font=f_num,
            fill=(20, 16, 0), anchor="mm")
+    if emotion_label or type_label:
+        chip = " - ".join(x for x in (type_label, emotion_label) if x)
+        f_chip = ImageFont.truetype(str(FONT_BOLD), 24)
+        tw = d.textlength(chip, font=f_chip)
+        # per-word fonts for Latin words like AI
+        d.rounded_rectangle([W-48-tw-36, 182, W-48, 234], radius=16, outline=accent, width=3)
+        draw_centered(d, W-48-(tw+36)/2, 193, chip, 24, accent)
     size = 46
     while size > 26:
         lines = wrap(d, text, size, W - 130)
@@ -214,17 +230,17 @@ def scene_base(text, idx, total):
     return img
 
 
-def frame_at(base, t, scene_dur, global_t, total_dur):
+def frame_at(base, t, scene_dur, global_t, total_dur, accent=ACCENT):
     from PIL import ImageDraw
     img = base.copy()
     d = ImageDraw.Draw(img)
     # accent sweep bar under card, grows through the scene
     p = min(1.0, t / max(scene_dur, 0.01))
     d.rounded_rectangle([48, H - 225, W - 48, H - 213], radius=6, fill=(40, 47, 80))
-    d.rounded_rectangle([48, H - 225, 48 + (W - 96) * p, H - 213], radius=6, fill=ACCENT)
+    d.rounded_rectangle([48, H - 225, 48 + (W - 96) * p, H - 213], radius=6, fill=accent)
     # overall progress at very bottom
     gp = min(1.0, global_t / max(total_dur, 0.01))
-    d.rectangle([0, H - 10, W * gp, H], fill=ACCENT)
+    d.rectangle([0, H - 10, W * gp, H], fill=accent)
     return img
 
 
@@ -266,20 +282,26 @@ def is_rendering(folder):
     return get_status(folder).get("state") == "rendering"
 
 
-def start_render(folder, script_text):
+def start_render(folder, script_text, emotion=None, video_type=None, use_voice=True):
     ok, why = deps_ok()
     if not ok:
         return {"state": "failed", "error": why}
     scenes = script_to_scenes(script_text)
     if not scenes:
         return {"state": "failed", "error": "স্ক্রিপ্টে ভিডিও বানানোর মতো লেখা পাওয়া যায়নি।"}
+    accent, emotion_label = EMOTION_STYLES.get(emotion, EMOTION_STYLES["energetic"])
+    type_label = TYPE_LABELS.get(video_type, "")
     _set_status(folder, state="rendering", progress=2, error=None,
-                voice_ok=None, started_at=time.time())
-    threading.Thread(target=_render, args=(folder, scenes), daemon=True).start()
+                voice_ok=None, started_at=time.time(),
+                emotion=emotion, emotion_label=emotion_label,
+                video_type=video_type, video_type_label=type_label)
+    threading.Thread(target=_render,
+                     args=(folder, scenes, accent, emotion_label, type_label, use_voice),
+                     daemon=True).start()
     return {"state": "rendering", "progress": 2}
 
 
-def _render(folder, scenes):
+def _render(folder, scenes, accent=ACCENT, emotion_label="", type_label="", use_voice=True):
     t0 = time.time()
     try:
         ffmpeg = ffmpeg_path()
@@ -293,6 +315,8 @@ def _render(folder, scenes):
             dur = max(2.8, min(9.0, len(text) / 13.0))  # fallback estimate
             wav = tmp / f"s{i}.wav"
             try:
+                if not use_voice:
+                    raise ValueError("voice node নেই")
                 mp3 = tmp / f"s{i}.mp3"
                 tts_mp3(text, mp3)
                 real = mp3_to_wav(ffmpeg, mp3, wav)
@@ -332,11 +356,11 @@ def _render(folder, scenes):
         done_frames = 0
         try:
             for i, (text, dur) in enumerate(zip(scenes, durations)):
-                base = scene_base(text, i, len(scenes))
+                base = scene_base(text, i, len(scenes), accent, emotion_label, type_label)
                 n = max(1, int(dur * FPS))
                 for f in range(n):
                     img = frame_at(base, f / FPS, dur,
-                                   done_frames / FPS, total)
+                                   done_frames / FPS, total, accent)
                     proc.stdin.write(img.tobytes())
                     done_frames += 1
                     if done_frames % 20 == 0:
@@ -361,7 +385,8 @@ def _render(folder, scenes):
                     note=("✅ ভিডিও তৈরি হয়েছে। Download করে রাখো — server restart হলে মুছে যাবে। "
                           "এটা কোথাও পোস্ট হয়নি; পোস্টের আগে Final OK লাগবে।"
                           + ("" if voice_ok else
-                             " ⚠️ Voice হয়নি (free TTS কাজ করেনি) — শুধু হালকা সুর আছে।")))
+                             (" ⚠️ Voice node workflow-তে ছিল না — শুধু হালকা সুর আছে।" if not use_voice
+                              else " ⚠️ Voice হয়নি (free TTS কাজ করেনি) — শুধু হালকা সুর আছে।"))))
     except Exception as e:
         _set_status(folder, state="failed", progress=0,
                     error=f"ভিডিও বানানো যায়নি: {type(e).__name__}: {str(e)[:200]}")

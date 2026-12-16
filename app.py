@@ -35,14 +35,46 @@ def _valid_time(v):
     m = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", str(v or "").strip())
     return m.group(0) if m else None
 
+VIDEO_TYPES = {
+ "ai_tutorial": ("AI টিউটোরিয়াল", "Zero-to-finish AI tutorial: where the free tool comes from, what to click, Bangla voice source, ready prompt pack."),
+ "news": ("খবর/আপডেট", "AI news/update style: what changed, why it matters for beginners, what to try now, honest limits."),
+ "listicle": ("লিস্ট/টপ-৫", "Listicle/top-5 style: numbered items, each with one clear benefit and free limit."),
+ "documentary": ("ডকুমেন্টারি", "Documentary style: story arc, verified facts, calm narration, visual scene ideas per line."),
+ "phone_review": ("ফোন রিভিউ", "Phone review style: design, display, camera, battery, price honesty, who should buy."),
+ "advertising": ("বিজ্ঞাপন", "Advertising style: strong hook, problem-solution, clear offer/CTA, no false claims."),
+}
+EMOTIONS = {
+ "energetic": ("উৎসাহী", "Energetic, fast, exciting delivery; strong hook words."),
+ "friendly": ("বন্ধুসুলভ", "Friendly, warm, like talking to a friend; simple words."),
+ "surprised": ("বিস্ময়", "Surprised/wonder tone; curiosity questions, reveal moments."),
+ "serious": ("সিরিয়াস/সতর্ক", "Serious/warning tone; clear cautions, honest limits up front."),
+ "happy_cta": ("হাসিখুশি CTA", "Smiling, happy tone; cheerful strong CTA at the end."),
+}
+NODE_IDS = ("topic","script","voice","video","packaging","final_ok","post")
+STANDARD_CHAIN = list(NODE_IDS)
+TRIGGER_TYPES = ("schedule","manual")  # gmail trigger NOT connected (honest, disabled in UI)
+
+def _valid_chain(v):
+    if not isinstance(v, list): return None
+    chain = []
+    for n in v:
+        if n in NODE_IDS and n not in chain: chain.append(n)
+    return chain or None
+
 def load_settings():
     s = {"schedule_time": _valid_time(os.getenv("SCHEDULE_TIME")) or "09:00",
-         "schedule_enabled": os.getenv("SCHEDULE_ENABLED","1").strip().lower() not in ("0","false","no","off")}
+         "schedule_enabled": os.getenv("SCHEDULE_ENABLED","1").strip().lower() not in ("0","false","no","off"),
+         "trigger_type": "schedule", "workflow_nodes": list(STANDARD_CHAIN),
+         "video_type": "ai_tutorial", "emotion": "energetic"}
     try:
         saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
         if isinstance(saved, dict):
             if _valid_time(saved.get("schedule_time")): s["schedule_time"] = saved["schedule_time"]
             if isinstance(saved.get("schedule_enabled"), bool): s["schedule_enabled"] = saved["schedule_enabled"]
+            if saved.get("trigger_type") in TRIGGER_TYPES: s["trigger_type"] = saved["trigger_type"]
+            if _valid_chain(saved.get("workflow_nodes")): s["workflow_nodes"] = _valid_chain(saved["workflow_nodes"])
+            if saved.get("video_type") in VIDEO_TYPES: s["video_type"] = saved["video_type"]
+            if saved.get("emotion") in EMOTIONS: s["emotion"] = saved["emotion"]
     except Exception:
         pass  # missing/corrupt settings file -> env defaults, never crash
     return s
@@ -55,7 +87,7 @@ def save_settings(s):
 
 def next_run(s=None):
     s = s or load_settings()
-    if not s["schedule_enabled"]: return None
+    if not s["schedule_enabled"] or s.get("trigger_type") != "schedule": return None
     hh, mm = map(int, s["schedule_time"].split(":"))
     now = datetime.now(TZ)
     nxt = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
@@ -103,7 +135,19 @@ STAGES = [
  ("packaging","Give 3 title+thumbnail text pairs, description, hashtags, pinned comment. YouTube subscribe CTA."),
 ]
 
-def run_master(instruction):
+STAGE_NODE = {"topic_debate":"topic","script_debate":"script","packaging":"packaging"}
+
+def run_master(instruction, video_type=None, emotion=None, trigger_type=None, workflow_nodes=None):
+    s = load_settings()
+    video_type = video_type if video_type in VIDEO_TYPES else s["video_type"]
+    emotion = emotion if emotion in EMOTIONS else s["emotion"]
+    trigger_type = trigger_type if trigger_type in TRIGGER_TYPES else s["trigger_type"]
+    chain = _valid_chain(workflow_nodes) or s["workflow_nodes"]
+    stages = [(n,t) for n,t in STAGES if STAGE_NODE[n] in chain]
+    if not stages:
+        return {"status":"no_stage_node",
+                "message":"Workflow-তে টপিক/স্ক্রিপ্ট/টাইটেল node একটাও নেই — Agent দিয়ে সাজাও চাপো অথবা node যোগ করো।",
+                "stages":[]}
     if not available():
         return {"status":"key_needed",
                 "message":"কোনো API key সেট নেই। Hosting settings (Render Environment)-এ অন্তত একটা ফ্রি key বসাও (Gemini/Groq/OpenRouter/Cerebras/Mistral)। Key বসালে এখানেই কাজ শুরু হবে।",
@@ -119,8 +163,19 @@ def run_master(instruction):
             folder = PROJECTS / f'{now:%Y-%m-%d-%H%M%S}-{slug}-{n}'; n += 1
         for sub in ("script","voice","video","thumbnail"):
             (folder/sub).mkdir(parents=True, exist_ok=True)
-        results = []; context = instruction
-        for name, task in STAGES:
+        meta = {"video_type":video_type,"video_type_label":VIDEO_TYPES[video_type][0],
+                "emotion":emotion,"emotion_label":EMOTIONS[emotion][0],
+                "trigger_type":trigger_type,"workflow_nodes":chain,
+                "instruction":instruction[:500],"created_at":now.isoformat()}
+        try:
+            (folder/"meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+        style = (f"Video type: {VIDEO_TYPES[video_type][0]} — {VIDEO_TYPES[video_type][1]} "
+                 f"Emotion/tone: {EMOTIONS[emotion][0]} — {EMOTIONS[emotion][1]} "
+                 f"Write every line in this type and emotion.")
+        results = []; context = instruction + "\n" + style
+        for name, task in stages:
             state["last_stage"] = name
             draft = ai(MASTER_RULES, f"Instruction: {context}\nStage: {name}. {task}")
             if not draft["text"]:
@@ -141,6 +196,7 @@ def run_master(instruction):
         state["history"] = (state["history"] + [
             {"instruction":instruction[:200],"project":folder.name,"at":state["last_run"]}])[-20:]
         return {"status":"awaiting_final_ok","project":folder.name,"stages":results,
+                "meta":meta,
                 "note":"Final OK ছাড়া কিছু পোস্ট হবে না।"}
     except Exception:
         state["last_stage"] = "error"
@@ -155,10 +211,12 @@ def scheduler():
         try:
             s = load_settings()
             now = datetime.now(TZ)
-            if (s["schedule_enabled"] and now.strftime("%H:%M") == s["schedule_time"]
+            if (s["schedule_enabled"] and s.get("trigger_type") == "schedule"
+                    and now.strftime("%H:%M") == s["schedule_time"]
                     and last_auto_date != now.date()):
                 last_auto_date = now.date()
-                run_master("আজকের ট্রেন্ডিং বাংলা AI টিউটোরিয়াল টপিক বেছে পুরো প্যাকেজ তৈরি করো")
+                run_master("আজকের ট্রেন্ডিং বাংলা AI টিউটোরিয়াল টপিক বেছে পুরো প্যাকেজ তৈরি করো",
+                           trigger_type="schedule")
         except Exception:
             pass  # scheduler must never die
         time.sleep(20)
@@ -197,7 +255,13 @@ def project_detail(name):
         if isinstance(d, dict) and d.get("decision") in ("approved","rejected"): decision = d
     except Exception:
         pass
-    return {"project":folder.name,"stages":stages,"decision":decision,
+    meta = None
+    try:
+        m = json.loads((folder/"meta.json").read_text(encoding="utf-8"))
+        if isinstance(m, dict): meta = m
+    except Exception:
+        pass
+    return {"project":folder.name,"stages":stages,"decision":decision,"meta":meta,
             "video":video_render.get_status(folder),
             "status":decision["decision"] if decision else "awaiting_final_ok"}
 
@@ -342,7 +406,10 @@ class H(BaseHTTPRequestHandler):
                 instruction = payload.get("instruction")
                 if not isinstance(instruction, str) or not instruction.strip():
                     return self.send_json({"error":"কী করতে হবে সেটা লিখে দাও (instruction দাও)"}, 400)
-                self.send_json(run_master(instruction.strip()[:4000]))
+                self.send_json(run_master(instruction.strip()[:4000],
+                    video_type=payload.get("video_type"), emotion=payload.get("emotion"),
+                    trigger_type=payload.get("trigger_type"),
+                    workflow_nodes=payload.get("workflow_nodes")))
             elif decision_match:
                 folder = project_folder(decision_match.group(1))
                 if folder is None: return self.not_found()
@@ -372,7 +439,17 @@ class H(BaseHTTPRequestHandler):
                     if f.is_file():
                         script = f.read_text(encoding="utf-8", errors="replace")
                         if name == "script_debate": break
-                result = video_render.start_render(folder, script)
+                meta = {}
+                try:
+                    m = json.loads((folder/"meta.json").read_text(encoding="utf-8"))
+                    if isinstance(m, dict): meta = m
+                except Exception:
+                    pass
+                chain = _valid_chain(meta.get("workflow_nodes")) or STANDARD_CHAIN
+                result = video_render.start_render(
+                    folder, script, emotion=meta.get("emotion"),
+                    video_type=meta.get("video_type"),
+                    use_voice="voice" in chain)
                 code = 200 if result.get("state") == "rendering" else 400
                 self.send_json(result, code)
             else:  # /settings
@@ -386,6 +463,25 @@ class H(BaseHTTPRequestHandler):
                     if not isinstance(payload["schedule_enabled"], bool):
                         return self.send_json({"error":"schedule_enabled true/false দাও"}, 400)
                     s["schedule_enabled"] = payload["schedule_enabled"]
+                if "trigger_type" in payload:
+                    if payload["trigger_type"] == "gmail":
+                        return self.send_json({"error":"📩 Gmail trigger এখনো connect করা হয়নি — Gmail connect ছাড়া এটা চলবে না। Schedule বা Manual trigger ব্যবহার করো।"}, 400)
+                    if payload["trigger_type"] not in TRIGGER_TYPES:
+                        return self.send_json({"error":"Trigger বেছে নাও: schedule অথবা manual"}, 400)
+                    s["trigger_type"] = payload["trigger_type"]
+                if "workflow_nodes" in payload:
+                    chain = _valid_chain(payload.get("workflow_nodes"))
+                    if not chain:
+                        return self.send_json({"error":"Workflow-তে অন্তত একটা node রাখো"}, 400)
+                    s["workflow_nodes"] = chain
+                if "video_type" in payload:
+                    if payload["video_type"] not in VIDEO_TYPES:
+                        return self.send_json({"error":"ঠিক ভিডিও type বেছে নাও"}, 400)
+                    s["video_type"] = payload["video_type"]
+                if "emotion" in payload:
+                    if payload["emotion"] not in EMOTIONS:
+                        return self.send_json({"error":"ঠিক emotion বেছে নাও"}, 400)
+                    s["emotion"] = payload["emotion"]
                 try:
                     save_settings(s)
                 except OSError:
